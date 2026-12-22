@@ -222,7 +222,8 @@ class LocalFilesManager {
 
                 if (urls.full && urls.small) {
                     results.push(createLocalFileBackground(id, fileData, urls));
-                    showNotification(t('bgUploadSuccessWithName', { name: file.name }), 'success');
+                } else {
+                    showNotification(t('bgUploadFailedWithName', { name: file.name }), 'error');
                 }
 
             } catch (error) {
@@ -246,11 +247,16 @@ class LocalFilesManager {
         }
         await this.enforceLimits();
 
-        if (results.length > 0) {
-            this._emitChanged({ action: 'add', count: results.length, origin });
+        const saved = results.filter(bg => this.files.has(bg.id));
+        if (saved.length > 0) {
+            const message = files.length === 1
+                ? t('bgUploadSuccessWithName', { name: files[0].name })
+                : t('bgLocalAddedCount', { count: saved.length });
+            showNotification(message, 'success');
+            this._emitChanged({ action: 'add', count: saved.length, origin });
         }
 
-        return results.filter(bg => this.files.has(bg.id));
+        return saved;
     }
 
     async deleteFile(id, { silent = false, origin } = {}) {

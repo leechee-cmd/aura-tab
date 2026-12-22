@@ -4,7 +4,6 @@ import { initClock } from './domains/clock.js';
 import { initSearch } from './domains/search.js';
 import { initQuickLinks } from './domains/quicklinks/index.js';
 import { initHtmlI18n, initLanguage } from './platform/i18n.js';
-import { initMacSettings } from './domains/settings/window.js';
 import { libraryStore } from './domains/backgrounds/library-store.js';
 import { initChangelog } from './domains/changelog/index.js';
 import { getSyncSettings } from './platform/settings-contract.js';
@@ -79,6 +78,22 @@ async function main() {
     initLayout({ backgroundSystem });
     initClock();
     initSearch();
+    document.getElementById('settingsBtn')?.addEventListener('click', async (event) => {
+        event.preventDefault();
+        try {
+            const { macSettingsWindow } = await import('./domains/settings/window.js');
+            macSettingsWindow.toggle();
+        } catch (error) {
+            console.error('[Lychee] settings toggle failed:', error);
+            try {
+                const { toast } = await import('./shared/toast.js');
+                const { t } = await import('./platform/i18n.js');
+                toast(t('settingsOpenFailed'));
+            } catch (notifyError) {
+                console.error('[Lychee] settings error notice failed:', notifyError);
+            }
+        }
+    });
     const schedule = (fn) => {
         if (typeof requestIdleCallback === 'function') {
             requestIdleCallback(fn, { timeout: 1200 });
@@ -91,14 +106,8 @@ async function main() {
         void (async () => {
             await initQuickLinks();
             void libraryStore.init().catch(() => {});
-            const macWindow = initMacSettings();
-            const settingsBtn = document.getElementById('settingsBtn');
-            settingsBtn?.addEventListener('click', (e) => {
-                e.preventDefault();
-                macWindow?.toggle?.();
-            });
         })().catch((error) => {
-            console.error('[Lychee] quicklinks/settings init failed:', error);
+            console.error('[Lychee] quicklinks init failed:', error);
         });
     });
 }

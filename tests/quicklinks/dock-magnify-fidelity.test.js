@@ -86,6 +86,13 @@ describe('Dock magnifier fidelity', () => {
         expect(lowZ).toBeGreaterThan(1000);
         expect(highZ).toBeGreaterThan(lowZ);
 
+        const write = vi.spyOn(highScaleEl.style, 'setProperty');
+        dock._tickMagnifier(16);
+        expect(write).not.toHaveBeenCalled();
+        highScaleEl.style.removeProperty('--ql-icon-size');
+        dock._tickMagnifier(32);
+        expect(write).toHaveBeenCalledWith('--ql-icon-size', expect.stringMatching(/px$/));
+
         dock.destroy?.();
     });
 });

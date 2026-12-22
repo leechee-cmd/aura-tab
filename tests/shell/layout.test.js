@@ -182,6 +182,48 @@ describe('search UI on a fresh tab', () => {
         localStorage.clear();
     });
 
+    it('animates only interactive changes and removes the exit glass on reversal or teardown', () => {
+        const manager = new LayoutManager();
+        const box = manager.searchContainer;
+        const reduced = { matches: false };
+        const cancel = vi.fn();
+        const animate = vi.fn(() => ({ cancel }));
+        const original = Element.prototype.animate;
+        Element.prototype.animate = animate;
+        vi.stubGlobal('matchMedia', () => reduced);
+        box.getBoundingClientRect = () => ({
+            left: 0, top: 0, width: searchIsOpen() ? 672 : 190, height: searchIsOpen() ? 58 : 2
+        });
+        try {
+            manager.toggleSearch(true);
+            expect(animate).not.toHaveBeenCalled();
+            manager._markInitialized();
+            manager.toggleSearch(false);
+            const glass = document.querySelector('.search-glass-exit');
+            expect(glass.getAttribute('aria-hidden')).toBe('true');
+            expect(glass.childElementCount).toBe(0);
+            glass.getBoundingClientRect = () => ({ left: 0, top: 0, width: 336, height: 29 });
+            manager.toggleSearch(true);
+            expect(glass.isConnected).toBe(false);
+            expect(cancel).toHaveBeenCalledTimes(2);
+            expect(animate.mock.lastCall[0][0].scale).toBe('0.5 0.5');
+            reduced.matches = true;
+            animate.mockClear();
+            manager.toggleSearch(false);
+            expect(animate).not.toHaveBeenCalled();
+            expect(searchIsOpen()).toBe(false);
+            reduced.matches = false;
+            manager.toggleSearch(true);
+            manager.toggleSearch(false);
+        } finally {
+            manager.destroy();
+            if (original) Element.prototype.animate = original;
+            else delete Element.prototype.animate;
+            vi.unstubAllGlobals();
+        }
+        expect(document.querySelector('.search-glass-exit')).toBeNull();
+    });
+
     it('starts on the light line when nothing is stored', async () => {
         const manager = new LayoutManager();
 

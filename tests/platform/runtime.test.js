@@ -62,6 +62,32 @@ describe('clock', () => {
         `;
     });
 
+    it('pauses hidden ticks and resumes with the current time and synced precision', async () => {
+        vi.useFakeTimers();
+        const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+        vi.setSystemTime(new Date(2026, 0, 1, 10, 59, 58));
+        setStorageData({ showSeconds: true, clockFormat: '24' }, 'sync');
+        const { initClock } = await import('../../scripts/domains/clock.js');
+        const state = await initClock();
+        try {
+            hidden.mockReturnValue(true);
+            document.dispatchEvent(new Event('visibilitychange'));
+            vi.advanceTimersByTime(3000);
+            expect(state.clockElement.textContent).toBe('10:59:58');
+            triggerStorageChange({ showSeconds: { newValue: false } }, 'sync');
+            expect(state.tickTimer).toBeNull();
+            hidden.mockReturnValue(false);
+            document.dispatchEvent(new Event('visibilitychange'));
+            expect(state.clockElement.textContent).toBe('11:00');
+            vi.advanceTimersByTime(59000);
+            expect(state.clockElement.textContent).toBe('11:01');
+        } finally {
+            state.destroy();
+            hidden.mockRestore();
+            vi.useRealTimers();
+        }
+    });
+
     it('does not commit local state when sync write fails', async () => {
         setStorageData({
             clockFormat: '24',

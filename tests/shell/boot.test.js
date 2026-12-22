@@ -44,9 +44,16 @@ vi.mock('../../scripts/platform/i18n.js', () => ({
     t: (key) => key
 }));
 
-vi.mock('../../scripts/domains/settings/window.js', () => ({
-    initMacSettings: vi.fn(() => ({ toggle: vi.fn() }))
-}));
+const settings = vi.hoisted(() => ({ loaded: vi.fn(), toggle: vi.fn(), fail: false }));
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('../../scripts/domains/settings/window.js', () => {
+    settings.loaded();
+    return { macSettingsWindow: { toggle: (...args) => {
+        if (settings.fail) throw new Error('settings unavailable');
+        return settings.toggle(...args);
+    } } };
+});
+vi.mock('../../scripts/shared/toast.js', () => ({ toast }));
 
 vi.mock('../../scripts/domains/backgrounds/library-store.js', () => ({
     libraryStore: {
@@ -404,6 +411,44 @@ describe('main first paint disarm timing', () => {
         }
         vi.useRealTimers();
         vi.clearAllMocks();
+    });
+
+    it('loads settings on the first click, not during page startup', async () => {
+        const button = document.createElement('button');
+        button.id = 'settingsBtn';
+        document.body.append(button);
+        try {
+            await import('../../scripts/main.js');
+            await vi.advanceTimersByTimeAsync(1300);
+            expect(settings.loaded).not.toHaveBeenCalled();
+            button.click();
+            await vi.dynamicImportSettled();
+            expect(settings.toggle).toHaveBeenCalledTimes(1);
+            button.click();
+            await vi.dynamicImportSettled();
+            expect(settings.toggle).toHaveBeenCalledTimes(2);
+            expect(settings.loaded).toHaveBeenCalledTimes(1);
+        } finally {
+            button.remove();
+        }
+    });
+
+    it('shows a notice when settings fail to load', async () => {
+        const button = document.createElement('button');
+        button.id = 'settingsBtn';
+        document.body.append(button);
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        settings.fail = true;
+        try {
+            await import('../../scripts/main.js');
+            button.click();
+            await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('settingsOpenFailed'));
+            expect(settings.toggle).not.toHaveBeenCalled();
+        } finally {
+            settings.fail = false;
+            error.mockRestore();
+            button.remove();
+        }
     });
 
     it('should disarm only after one rendered frame following background apply', async () => {

@@ -61,6 +61,24 @@ describe('Background startup warm render path', () => {
         vi.useRealTimers();
     });
 
+    it('marks consecutive writes distinctly and ignores only this tab’s own changes', async () => {
+        const { backgroundSystem: bg } = await import('../../scripts/domains/backgrounds/controller.js');
+        const hydrate = vi.spyOn(bg, '_hydrateStoredBackground').mockResolvedValue(null);
+        const image = bg.getSystemBackgrounds()[0];
+        await bg._saveBackgroundState(image);
+        const first = chrome.storage.local.set.mock.lastCall[0]._writeSource;
+        await bg._saveBackgroundState(image);
+        const second = chrome.storage.local.set.mock.lastCall[0]._writeSource;
+        expect(first).not.toBe(second);
+        for (const marker of [second, first, 'other-tab:2', undefined]) {
+            await bg._handleLocalStorageChange({
+                currentBackground: { newValue: image },
+                ...(marker && { _writeSource: { newValue: marker } })
+            });
+        }
+        expect(hydrate).toHaveBeenCalledTimes(2);
+    });
+
     function seedTabsWarmStorage() {
         setStorageData({
             backgroundSettings: {

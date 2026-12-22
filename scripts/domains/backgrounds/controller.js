@@ -45,6 +45,7 @@ class BackgroundSystem {
 
         this.initialized = false;
         this._instanceId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        this._writeSequence = 0;
         this._loadMutex = new Mutex();
         this._loadGeneration = 0;
         this._storageApplyGeneration = 0;
@@ -464,7 +465,7 @@ class BackgroundSystem {
                 currentBackground: this._serializeBackgroundForStorage(background),
                 lastBackgroundChange: this.lastChange,
                 lastBackgroundColor: background.color || null,
-                _writeSource: this._instanceId
+                _writeSource: `${this._instanceId}:${++this._writeSequence}`
             });
         } catch (error) {
             console.error('[Background] Failed to save state:', error);
@@ -763,7 +764,8 @@ class BackgroundSystem {
     }
 
     async _handleLocalStorageChange(changes) {
-        if (changes._writeSource?.newValue === this._instanceId) {
+        const source = changes._writeSource?.newValue;
+        if (typeof source === 'string' && source.startsWith(`${this._instanceId}:`)) {
             return;
         }
 

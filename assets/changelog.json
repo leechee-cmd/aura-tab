@@ -5,21 +5,21 @@
       "4K wallpapers from Unsplash, Pixabay, Pexels and Bing, or your own local images",
       "macOS-style Dock and Launchpad: folders, drag sorting, instant search",
       "Immersive photo viewer with EXIF details and keyboard navigation",
-      "Everything stays on your device: no account, no telemetry, no uploads"
+      "No account required, no telemetry. Optional backups to your own WebDAV server."
     ],
     "zh_CN": [
       "首个版本，上架 Microsoft Edge 加载项商店",
       "来自 Unsplash、Pixabay、Pexels 与 Bing 的 4K 壁纸，也支持自己的本地图片",
       "macOS 风格 Dock 与启动台：文件夹、拖拽排序、即时搜索",
       "沉浸式照片查看器：EXIF 信息与键盘浏览",
-      "数据全部留在本地：不需要账号，不上传任何内容"
+      "无需注册账号，无使用统计，可选用自己的 WebDAV 服务器备份"
     ],
     "zh_TW": [
       "首個版本，上架 Microsoft Edge 擴充功能商店",
       "來自 Unsplash、Pixabay、Pexels 與 Bing 的 4K 桌布，也支援自己的本機圖片",
       "macOS 風格 Dock 與啟動台：資料夾、拖曳排序、即時搜尋",
       "沉浸式相片檢視器：EXIF 資訊與鍵盤瀏覽",
-      "資料全部留在本機：不需要帳號，不上傳任何內容"
+      "無需註冊帳號，無使用統計，可選用自己的 WebDAV 伺服器備份"
     ],
     "moreUrl": ""
   }

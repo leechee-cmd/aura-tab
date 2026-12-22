@@ -4,6 +4,11 @@ import { store } from '../../scripts/domains/quicklinks/store.js';
 import { TimerManager } from '../../scripts/platform/lifecycle.js';
 import { installLaunchpadGridMethods } from '../../scripts/domains/quicklinks/launchpad-grid.js';
 
+vi.mock('../../scripts/shared/favicon.js', async importOriginal => ({
+    ...await importOriginal(),
+    setImageSrcWithFallback: vi.fn()
+}));
+
 class LaunchpadPageHarness {
     constructor() {
         this._state = {
@@ -68,6 +73,26 @@ describe('Launchpad page transitions', () => {
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
         vi.useRealTimers();
+    });
+
+    it('keeps distant links in order but loads their icons only when in reach', () => {
+        const items = Array.from({ length: 6 }, (_, i) => ({
+            _id: `id-${i}`, title: `Site ${i}`, url: `https://example.org/${i}`, icon: 'assets/icons/photo.jpg'
+        }));
+        vi.spyOn(store, 'getPageCount').mockReturnValue(items.length);
+        vi.spyOn(store, 'getPage').mockImplementation(i => [items[i]]);
+        harness._gridSortableManager = { destroyAll: vi.fn() };
+        harness._initSortables = vi.fn();
+        harness._renderPages();
+        const container = harness._dom.pagesContainer;
+        const pages = Array.from(container.children);
+        expect(pages.map(p => p.firstChild.dataset.id)).toEqual(items.map(i => i._id));
+        expect(pages.map(p => !!p.querySelector('img'))).toEqual([true, true, false, false, false, true]);
+        const first = pages[0].querySelector('img');
+        harness._goToPage(3, { animate: false });
+        expect(container.querySelectorAll('img')).toHaveLength(6);
+        harness._goToPage(0, { animate: false });
+        expect(pages[0].querySelector('img')).toBe(first);
     });
 
     it('animates a one-page loop bridge when circular navigation wraps from first to last page', () => {

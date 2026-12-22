@@ -8,11 +8,11 @@ vi.mock('../../scripts/domains/changelog/view.js', () => ({
     updateContent: vi.fn()
 }));
 
-vi.mock('../../scripts/domains/settings/window.js', () => ({
-    macSettingsWindow: {
-        open: vi.fn()
-    }
-}));
+const settings = vi.hoisted(() => ({ loaded: vi.fn(), open: vi.fn() }));
+vi.mock('../../scripts/domains/settings/window.js', () => {
+    settings.loaded();
+    return { macSettingsWindow: { open: settings.open } };
+});
 
 const DATA = {
     '3.0': {
@@ -100,13 +100,13 @@ describe('changelog', () => {
         expect(view.mount).not.toHaveBeenCalled();
     });
 
-    it('learn more opens mac settings', async () => {
+    it('loads settings only when learn more is clicked', async () => {
         const { view } = await initChangelog({
             payload: { '3.0': { en: ['a'] } }
         });
-        const settings = await import('../../scripts/domains/settings/window.js');
+        expect(settings.loaded).not.toHaveBeenCalled();
         const args = view.mount.mock.calls[0][0];
         await args.onMore();
-        expect(settings.macSettingsWindow.open).toHaveBeenCalled();
+        expect(settings.open).toHaveBeenCalledTimes(1);
     });
 });

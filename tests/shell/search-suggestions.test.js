@@ -163,11 +163,15 @@ describe('search suggestions', () => {
 
         expect(search.suggestionRows.map((row) => row.type)).toEqual(['link', 'history', 'clear']);
 
+        const untouched = vi.spyOn(search.suggestionRows[2].el, 'setAttribute');
         search.handleSearch(keyEvent('ArrowDown'));
         expect(search.activeSuggestionIndex).toBe(0);
 
         search.handleSearch(keyEvent('ArrowDown'));
         expect(search.activeSuggestionIndex).toBe(1);
+        expect(untouched).not.toHaveBeenCalled();
+        expect(search.suggestionRows.map(row => row.el.getAttribute('aria-selected')))
+            .toEqual(['false', 'true', 'false']);
 
         search.handleSearch(keyEvent('ArrowDown'));
         expect(search.activeSuggestionIndex).toBe(2);
@@ -347,19 +351,22 @@ describe('search suggestions', () => {
         global.fetch = vi.fn(async () => new Response(JSON.stringify(['tian', ['天气预报']])));
 
         const search = await mountSearch();
-        search.searchInput.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-        search.searchInput.value = 'tian';
-        search._scheduleSuggest('tian');
+        vi.useFakeTimers();
+        try {
+            search.searchInput.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+            search.searchInput.value = 'tian';
+            search._scheduleSuggest('tian');
+            await vi.advanceTimersByTimeAsync(200);
+            expect(global.fetch).not.toHaveBeenCalled();
 
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        expect(global.fetch).not.toHaveBeenCalled();
-
-        search.searchInput.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        expect(global.fetch).toHaveBeenCalledTimes(1);
-
-        delete global.fetch;
-        search.destroy();
+            search.searchInput.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+            await vi.advanceTimersByTimeAsync(300);
+            expect(global.fetch).toHaveBeenCalledTimes(1);
+        } finally {
+            search.destroy();
+            vi.useRealTimers();
+            delete global.fetch;
+        }
     });
 
     it('has a mark for every engine the box offers, and no leftovers', async () => {

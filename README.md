@@ -5,7 +5,7 @@
 [![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](https://github.com/leechee-cmd/aura-tab/releases)
 
 A calm, fast new tab for Chrome and Edge: 4K wallpapers, dynamic light, a macOS-style Dock and
-Launchpad, quick links, and an immersive photo viewer. Everything stays on your device.
+Launchpad, quick links, and an immersive photo viewer. No account required. No telemetry.
 
 [English](#features) | [中文](#功能特性)
 
@@ -21,7 +21,7 @@ Launchpad, quick links, and an immersive photo viewer. Everything stays on your 
 - 🌐 **i18n Support**: Full Chinese (Simplified/Traditional) and English localization
 - ⚡ **Performance First**: First Paint optimization, background caching with TTL, lazy loading
 - 📱 **Responsive Design**: Adapts to different screen sizes, densities, and orientations
-- 🔒 **Privacy Focused**: WebDAV backup support for Nutstore, Synology NAS, etc., no data collection
+- 🔒 **[Privacy](PRIVACY.md)**: Search suggestions are on by default and send what you type to Bing, regardless of your search engine. Turn them off in Settings → General → Search. Optional WebDAV backups go to your own server.
 - 🖼️ **Immersive Photo Viewer**: Fullscreen browsing with keyboard navigation and EXIF display
 - ⚙️ **Flexible Settings**: Background blur effects, clock styles, search engine customization
 - 📦 **Launchpad Mode**: macOS-style application launcher with folder organization
@@ -57,7 +57,7 @@ Launchpad, quick links, and an immersive photo viewer. Everything stays on your 
 
 ### Microsoft Edge Add-ons
 
-Store listing in progress. Until it is live, use the manual installation below.
+Search for **Lychee Tab** in Microsoft Edge Add-ons, or install it manually below.
 
 ### Manual Installation (Developer Mode)
 
@@ -157,7 +157,7 @@ See [assets/changelog.json](assets/changelog.json) for the version history shown
 - 4K wallpapers from Unsplash, Pixabay, Pexels and Bing, or your own local images
 - macOS-style Dock and Launchpad with folders, drag sorting and instant search
 - Immersive photo viewer with EXIF details and keyboard navigation
-- Everything stays on your device: no account, no telemetry, no uploads
+- No account required, no telemetry. Optional backups to your own WebDAV server.
 
 ## License
 
@@ -192,7 +192,7 @@ Background image sources:
 - 🌐 **国际化**：完整的中英文（简/繁）支持
 - ⚡ **性能优先**：首屏优化、背景缓存、TTL 管理、懒加载
 - 📱 **响应式设计**：适配不同屏幕尺寸、密度和方向
-- 🔒 **隐私保护**：支持 WebDAV 备份（坚果云、群晖等），不收集任何数据
+- 🔒 **[隐私说明](PRIVACY.md)**：搜索联想默认开启，输入内容会发送给 Bing，与所选搜索引擎无关。可在「设置 → 通用 → 搜索」中关闭。可选的 WebDAV 备份会保存到你指定的服务器。
 - 🖼️ **沉浸式照片查看器**：全屏浏览、键盘导航、EXIF 信息显示
 - ⚙️ **灵活设置**：背景模糊效果、时钟样式、搜索引擎自定义
 - 📦 **启动台模式**：macOS 风格的应用启动器，支持文件夹组织
@@ -202,7 +202,7 @@ Background image sources:
 
 ### Microsoft Edge 加载项
 
-商店列表正在准备中。上架前请用下面的手动安装方式。
+在 Microsoft Edge 加载项商店搜索 **Lychee Tab**，也可以按下方步骤手动安装。
 
 ### 手动安装（开发者模式）
 
@@ -235,7 +235,7 @@ npm test
 - 来自 Unsplash、Pixabay、Pexels 与 Bing 的 4K 壁纸，也支持自己的本地图片
 - macOS 风格 Dock 与启动台：文件夹、拖拽排序、即时搜索
 - 沉浸式照片查看器：EXIF 信息与键盘浏览
-- 数据全部留在本地：不需要账号，不上传任何内容
+- 无需注册账号，无使用统计，可选用自己的 WebDAV 服务器备份
 
 ## 许可
 

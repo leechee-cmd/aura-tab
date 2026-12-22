@@ -35,6 +35,11 @@ function readMs(style, prop, fallback) {
     if (!Number.isFinite(val)) return fallback;
     return raw.endsWith('s') && !raw.endsWith('ms') ? val * 1000 : val;
 }
+function writePx(style, prop, pixels) {
+    const value = `${pixels.toFixed(3)}px`;
+    if (style.getPropertyValue(prop) !== value) style.setProperty(prop, value);
+}
+
 function readPx(style, prop, fallback) {
     const raw = style.getPropertyValue(prop).trim();
     if (!raw) return fallback;
@@ -745,15 +750,13 @@ class Dock extends DisposableComponent {
             const iconSize = baseIconSize * scale;
             const radius = iconSize * baseRadiusRatio;
             const fontSize = baseFontSize * scale;
-            el.style.setProperty('--ql-icon-size', `${iconSize.toFixed(3)}px`);
-            el.style.setProperty('--ql-icon-radius', `${radius.toFixed(3)}px`);
-            el.style.setProperty('--ql-font-size', `${fontSize.toFixed(3)}px`);
-            if (scale > 1.001) {
-                const zIndex = DEFAULTS.MAGNIFIER.zIndexBase + Math.round(scale * DEFAULTS.MAGNIFIER.zIndexScale);
-                el.style.zIndex = `${zIndex}`;
-            } else {
-                el.style.zIndex = '';
-            }
+            writePx(el.style, '--ql-icon-size', iconSize);
+            writePx(el.style, '--ql-icon-radius', radius);
+            writePx(el.style, '--ql-font-size', fontSize);
+            const zIndex = scale > 1.001
+                ? String(DEFAULTS.MAGNIFIER.zIndexBase + Math.round(scale * DEFAULTS.MAGNIFIER.zIndexScale))
+                : '';
+            if (el.style.zIndex !== zIndex) el.style.zIndex = zIndex;
         }
         if (!allSettled) {
             this._timers.requestAnimationFrame('magnifierAnim', (t) => this._tickMagnifier(t));

@@ -31,8 +31,13 @@ function formatDate(now) {
 function updateClock() {
     if (!clockState) return;
     const now = new Date();
-    clockState.clockElement.textContent = formatTime(now);
-    clockState.dateElement.textContent = formatDate(now);
+    const time = formatTime(now);
+    if (clockState.clockElement.textContent !== time) clockState.clockElement.textContent = time;
+    const dateKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${clockState.settings.dateFormat}`;
+    if (clockState.dateKey !== dateKey) {
+        clockState.dateElement.textContent = formatDate(now);
+        clockState.dateKey = dateKey;
+    }
 }
 
 function syncToggles() {
@@ -49,6 +54,8 @@ function syncToggles() {
 
 function scheduleNextTick() {
     clearTimeout(clockState.tickTimer);
+    clockState.tickTimer = null;
+    if (document.hidden) return;
 
     const now = new Date();
     const ms = now.getMilliseconds();
@@ -144,6 +151,10 @@ export async function initClock() {
         });
     }, { signal: controller.signal });
 
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) updateClock();
+        scheduleNextTick();
+    }, { signal: controller.signal });
     chrome.storage.onChanged.addListener(handleStorageChange);
 
     clockState.setShowSeconds = (show) => writeSettings({ showSeconds: Boolean(show) });

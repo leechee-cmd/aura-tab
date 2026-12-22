@@ -23,7 +23,7 @@ uploaded to us — we have no server to upload it to.
 
 ## What leaves your device
 
-Only these requests are made, and only as a direct result of a feature you enabled.
+The following features make network requests. Search suggestions are on by default.
 
 1. **Wallpaper services.** When you choose Unsplash, Pixabay, Pexels or Bing as a background source, the
    extension requests images from that service. Requests go to the service you picked, using the API key
@@ -32,8 +32,9 @@ Only these requests are made, and only as a direct result of a feature you enabl
    website's own domain. If that fails, it requests the icon from Google's favicon service
    (`www.google.com/s2/favicons`). Only the domain of a link you added is sent — never the page you are
    currently reading, and never your browsing history.
-3. **Search suggestions.** As you type in the search box, the typed text is sent to the search engine
-   you selected, so it can return suggestions. This can be turned off in Settings.
+3. **Search suggestions.** As you type, the extension sends the text you enter to Bing for
+   suggestions, regardless of which search engine you use for results. You can turn suggestions
+   off in Settings → General → Search.
 4. **WebDAV backup.** If you configure WebDAV backup (for example Nutstore or a Synology NAS), backup
    archives are uploaded to the server address you provided. The address and credentials stay in local
    storage and are sent only to that server.
@@ -93,11 +94,11 @@ Lychee Tab 是一个新标签页扩展。它没有账号系统、没有统计分
 
 ## 会离开设备的数据
 
-只有下面四种请求，且都只在你主动开启对应功能时发生。
+以下功能会发起网络请求，其中搜索联想默认开启。
 
 1. **壁纸服务**：选择 Unsplash、Pixabay、Pexels 或 Bing 作为壁纸来源时，扩展用你填的密钥向该服务请求图片。该服务自己的隐私政策约束这些请求。
 2. **网站图标**：为你添加的每个快速链接，向该网站自己的域名请求 `favicon.ico`；取不到时改向 Google 的图标服务（`www.google.com/s2/favicons`）请求。只涉及你添加的链接域名，不涉及你正在浏览的页面，也不涉及浏览历史。
-3. **搜索建议**：在搜索框输入时，把输入的文字发给你选定的搜索引擎以获取建议。可在设置里关闭。
+3. **搜索联想**：输入时，扩展会把你输入的文字发送给 Bing 获取联想词，无论你选择哪个搜索引擎查看结果。你可以在「设置 → 通用 → 搜索」中关闭搜索联想。
 4. **WebDAV 备份**：如果你配置了 WebDAV（例如坚果云、群晖 NAS），备份包会上传到你填写的服务器地址。地址与凭据只存在本地。
 
 除此之外没有任何网络请求。没有统计分析 SDK、没有崩溃上报、没有 A/B 测试服务、没有广告。

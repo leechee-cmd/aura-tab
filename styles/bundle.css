@@ -771,9 +771,6 @@ html[data-first-paint='disarming'] #background-media .background-image {
     top: 50%;
 
     transform: translate(-50%, -50%);
-
-    transition: transform var(--duration-normal) var(--ease-spring);
-    will-change: transform;
 }
 
 /* The box grows 2px → 58px and its list grows below it, so opening the box is the
@@ -845,16 +842,7 @@ html[data-search-open='1'] .date {
         0 4px 12px rgba(0, 0, 0, 0.12),
         0 8px 24px rgba(0, 0, 0, 0.1);
 
-    /* No wide glow, deliberately. A drop-shadow at these radii (60px / 120px) is rendered into
-       a texture and blurred; the clock's font-size shrink during the open animation changes the
-       glyph size every frame, so the texture and both blurs are rebuilt every frame. Measured as
-       the largest single cost of that animation. It bought a 7/255 halo on a dark wallpaper when
-       the box is closed, and nothing at all once it is open — the two states are pixel-identical
-       there. Do not put a blurred filter back on this element. */
-
-    transition:
-        transform var(--duration-normal) var(--ease-spring),
-        font-size var(--duration-normal) var(--ease-spring);
+    transition: transform var(--duration-normal) var(--ease-spring);
 }
 
 .date {
@@ -877,8 +865,7 @@ html[data-search-open='1'] .date {
 
     transition:
         transform var(--duration-normal) var(--ease-spring),
-        opacity var(--duration-normal) var(--ease-default),
-        font-size var(--duration-normal) var(--ease-spring);
+        opacity var(--duration-normal) var(--ease-default);
 }
 
 .clock-wrapper:hover {
@@ -1067,7 +1054,8 @@ html[data-search-open='1'] .date {
     }
 }
 
-.search-container {
+.search-container,
+.search-glass-exit {
     width: 100%;
     max-width: 680px;
     height: var(--spotlight-height);
@@ -1093,13 +1081,7 @@ html[data-search-open='1'] .date {
     transform: none;
     pointer-events: auto;
 
-    /* Expanding is a geometry morph, not a fade: width/height/padding/border-radius
-       run on the same curve as the clock's shift. */
     transition:
-        width var(--duration-normal) var(--ease-spring),
-        height var(--duration-normal) var(--ease-spring),
-        padding var(--duration-normal) var(--ease-spring),
-        border-radius var(--duration-normal) var(--ease-spring),
         border-color var(--duration-normal) var(--ease-spring),
         background var(--duration-normal) var(--ease-default),
         box-shadow var(--duration-normal) var(--ease-default),
@@ -1107,8 +1089,14 @@ html[data-search-open='1'] .date {
 
     position: relative;
     cursor: text;
+}
 
-    will-change: width, height, transform;
+.search-glass-exit {
+    position: fixed;
+    margin: 0;
+    pointer-events: none;
+    transition: none;
+    z-index: calc(var(--z-dock) + 1);
 }
 
 /* Resting state: a 190×2px light line. Scoped through <html data-search-open> rather than a
@@ -1163,14 +1151,14 @@ html:not([data-search-open='1']) .layout-container .search-container:hover {
     transform: scaleX(1.04);
 }
 
-.search-engine-wrapper,
-.search-container .search-input {
-    transition: opacity var(--duration-fast) var(--ease-default);
+.search-engine-wrapper {
+    transition: opacity var(--duration-fast) var(--ease-default) 60ms;
 }
 
 html:not([data-search-open='1']) .layout-container .search-container .search-engine-wrapper,
 html:not([data-search-open='1']) .layout-container .search-container .search-suggestions,
 html:not([data-search-open='1']) .layout-container .search-container .search-input {
+    transition-delay: 0s;
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
@@ -1553,7 +1541,8 @@ html:not([data-search-open='1']) .layout-container .search-container .search-inp
     position: relative;
     z-index: var(--z-layer-1);
 
-    transition: color var(--duration-fast) var(--ease-default);
+    transition: color var(--duration-fast) var(--ease-default),
+        opacity var(--duration-fast) var(--ease-default) 60ms;
 }
 
 .search-container.focused .search-input {
@@ -7992,6 +7981,8 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
         scroll-behavior: auto !important;
     }
 
+    .search-container .search-input,
+    .search-engine-wrapper,
     .light-orb {
         transition: none !important;
     }

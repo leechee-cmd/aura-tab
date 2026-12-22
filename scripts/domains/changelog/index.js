@@ -1,6 +1,5 @@
 import { normalizeLocaleForChangelog, loadChangelogData, pickChangelogItems } from './utils.js'
 import { mount, isVisible, updateContent } from './view.js'
-import { macSettingsWindow } from '../settings/window.js'
 
 const LAST_SEEN_VERSION_KEY = 'lychee:lastSeenVersion'
 const SHOW_CHANGELOG_MESSAGE = 'showChangelog'
@@ -86,8 +85,9 @@ export async function initChangelog() {
   chrome.runtime.onMessage.addListener(runtimeHandler)
 }
 
-function openChangelogTab() {
+async function openChangelogTab() {
   try {
+    const { macSettingsWindow } = await import('../settings/window.js')
     macSettingsWindow.open()
     // Prefer menu click selection to avoid calling private methods directly
     const clickSelect = () => {

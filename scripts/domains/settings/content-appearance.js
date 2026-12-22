@@ -486,7 +486,6 @@ async function _handleLocalFilesUpload(container, files) {
     await backgroundSystem.whenReady();
     await backgroundSystem.addLocalFiles(files, { origin: "mac-settings" });
     await _loadLocalFiles(container);
-    toast(t("bgUploadSuccess") || "Images uploaded");
   } catch (error) {
     console.error("[MacSettings] Failed to upload local files:", error);
     toast(t("bgUploadFailed") + ": " + (error.message || t("unknownError")));

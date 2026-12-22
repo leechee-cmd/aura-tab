@@ -652,7 +652,8 @@ class Search extends DisposableComponent {
         this.suggestionsEl.setAttribute('aria-hidden', 'false');
         this.searchInput.setAttribute('aria-expanded', 'true');
         this._suggestionsOpen = true;
-        this._setActive(-1);
+        this.activeSuggestionIndex = -1;
+        this.searchInput.removeAttribute('aria-activedescendant');
         this._syncScrollFade();
 
         if (!query) this._dropSuggestions();
@@ -843,13 +844,10 @@ class Search extends DisposableComponent {
     }
 
     _setActive(index) {
+        const previous = this.suggestionRows[this.activeSuggestionIndex]?.el;
+        previous?.classList.remove('is-active');
+        previous?.setAttribute('aria-selected', 'false');
         this.activeSuggestionIndex = index;
-
-        this.suggestionRows.forEach((row, i) => {
-            const active = i === index;
-            row.el.classList.toggle('is-active', active);
-            row.el.setAttribute('aria-selected', active ? 'true' : 'false');
-        });
 
         const activeEl = this.suggestionRows[index]?.el;
         if (!activeEl) {
@@ -857,6 +855,8 @@ class Search extends DisposableComponent {
             return;
         }
 
+        activeEl.classList.add('is-active');
+        activeEl.setAttribute('aria-selected', 'true');
         this.searchInput?.setAttribute('aria-activedescendant', activeEl.id);
         if (typeof activeEl.scrollIntoView === 'function') {
             activeEl.scrollIntoView({ block: 'nearest' });

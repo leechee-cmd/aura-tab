@@ -16,7 +16,7 @@ vi.mock('../../scripts/shared/storage.js', () => ({
 
 vi.mock('../../scripts/domains/backgrounds/image-pipeline.js', () => ({
     generateFileId: (file) => `local-${file.name}`,
-    isImageFile: () => true,
+    isImageFile: file => file.type.startsWith('image/'),
     compressImage: vi.fn(async () => new Blob(['small'], { type: 'image/jpeg' })),
     showNotification: vi.fn(),
     blobUrlManager: {
@@ -26,9 +26,14 @@ vi.mock('../../scripts/domains/backgrounds/image-pipeline.js', () => ({
     }
 }));
 
+vi.mock('../../scripts/platform/i18n.js', () => ({ t: (key, args) => [key, args] }));
+
+const image = name => new File(['full'], name, { type: 'image/jpeg' });
+
 describe('Local files metadata/blob consistency', () => {
     beforeEach(() => {
         vi.resetModules();
+        vi.clearAllMocks();
         state.entries.clear();
         global.indexedDB = {
             open: () => {
@@ -43,6 +48,42 @@ describe('Local files metadata/blob consistency', () => {
         };
     });
 
+    it('names a single locally added wallpaper once', async () => {
+        const { localFilesManager } = await import('../../scripts/domains/backgrounds/source-local.js');
+        const { showNotification } = await import('../../scripts/domains/backgrounds/image-pipeline.js');
+        await localFilesManager.addFiles([image('one.jpg')]);
+        expect(showNotification.mock.calls).toEqual([
+            [['bgUploadSuccessWithName', { name: 'one.jpg' }], 'success']
+        ]);
+    });
+
+    it('reports invalid and duplicate files but counts only saved images once per batch', async () => {
+        const { localFilesManager } = await import('../../scripts/domains/backgrounds/source-local.js');
+        const { showNotification } = await import('../../scripts/domains/backgrounds/image-pipeline.js');
+        const invalid = new File(['text'], 'notes.txt');
+        const one = image('one.jpg');
+        await localFilesManager.addFiles([one, invalid, one, image('two.jpg')]);
+        expect(showNotification.mock.calls).toEqual([
+            [['bgInvalidFileWithName', { name: 'notes.txt' }], 'error'],
+            [['bgFileExistsWithName', { name: 'one.jpg' }], 'info'],
+            [['bgLocalAddedCount', { count: 2 }], 'success']
+        ]);
+        showNotification.mockClear();
+        await localFilesManager.addFiles([invalid, one]);
+        expect(showNotification.mock.calls.map(([, type]) => type)).toEqual(['error', 'info']);
+    });
+
+    it('excludes images removed during storage cleanup from the batch count', async () => {
+        const { localFilesManager } = await import('../../scripts/domains/backgrounds/source-local.js');
+        const { showNotification } = await import('../../scripts/domains/backgrounds/image-pipeline.js');
+        vi.spyOn(localFilesManager, 'enforceLimits').mockImplementation(async () => {
+            localFilesManager.files.delete('local-one.jpg');
+        });
+        const saved = await localFilesManager.addFiles([image('one.jpg'), image('two.jpg')]);
+        expect(saved).toHaveLength(1);
+        expect(showNotification).toHaveBeenCalledWith(['bgLocalAddedCount', { count: 1 }], 'success');
+    });
+
     it('rolls back a newly stored blob when metadata persistence fails', async () => {
         const { localFilesManager } = await import('../../scripts/domains/backgrounds/source-local.js');
         const file = new File(['full'], 'new.jpg', { type: 'image/jpeg' });
@@ -50,6 +91,8 @@ describe('Local files metadata/blob consistency', () => {
 
         await expect(localFilesManager.addFiles([file])).rejects.toThrow('metadata write failed');
 
+        const { showNotification } = await import('../../scripts/domains/backgrounds/image-pipeline.js');
+        expect(showNotification).not.toHaveBeenCalledWith(expect.anything(), 'success');
         expect(localFilesManager.files.has('local-new.jpg')).toBe(false);
         expect(state.entries.has('local-new.jpg')).toBe(false);
     });

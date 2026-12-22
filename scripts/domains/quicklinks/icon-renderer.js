@@ -14,6 +14,17 @@ import { createTextIconContent, normalizeIconAppearance } from './icon-appearanc
  * @type {number}
  */
 const DEFAULT_ICON_SIZE = 64;
+const deferredIcons = new WeakMap();
+
+export function loadDeferredIcons(page, classPrefix) {
+    for (const icon of page.querySelectorAll(`.${classPrefix}-icon`)) {
+        const item = deferredIcons.get(icon);
+        if (!item) continue;
+        deferredIcons.delete(icon);
+        icon.replaceChildren();
+        icon.appendChild(createImageIconContent(item, classPrefix, icon));
+    }
+}
 
 /**
  * Get display title from URL when title is not available
@@ -90,7 +101,7 @@ function createImageIconContent(item, classPrefix, iconContainer) {
  * @param {string} classPrefix - CSS class prefix ('quicklink' | 'launchpad')
  * @returns {HTMLElement} The icon container element
  */
-export function createIconElement(item, classPrefix) {
+export function createIconElement(item, classPrefix, deferImage = false) {
     const iconDiv = document.createElement('div');
     iconDiv.className = `${classPrefix}-icon`;
 
@@ -100,8 +111,12 @@ export function createIconElement(item, classPrefix) {
         return iconDiv;
     }
 
-    iconDiv.appendChild(createImageIconContent(item, classPrefix, iconDiv));
-
+    if (deferImage) {
+        iconDiv.appendChild(createTextIconContent(item, classPrefix));
+        deferredIcons.set(iconDiv, item);
+    } else {
+        iconDiv.appendChild(createImageIconContent(item, classPrefix, iconDiv));
+    }
     return iconDiv;
 }
 
@@ -146,7 +161,7 @@ export function createItemElement(item, options) {
         el.tabIndex = 0;
     }
 
-    el.appendChild(createIconElement(item, classPrefix));
+    el.appendChild(createIconElement(item, classPrefix, options.deferImage));
     el.appendChild(createTitleElement(item, classPrefix));
 
     return el;
@@ -163,8 +178,8 @@ export function updateItemIcon(el, item, classPrefix) {
     const iconDiv = el.querySelector(`.${classPrefix}-icon`);
     if (!iconDiv) return;
 
-    // Clear existing content
-    iconDiv.innerHTML = '';
+    deferredIcons.delete(iconDiv);
+    iconDiv.replaceChildren();
 
     const textAppearance = !item.icon ? normalizeIconAppearance(item.iconAppearance) : null;
     if (textAppearance) {

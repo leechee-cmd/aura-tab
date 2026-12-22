@@ -22,6 +22,17 @@ const CACHE_INDEX_STORAGE_KEY = 'lychee:bgCacheIndex:v1';
 const CACHE_INDEX_VERSION = 1;
 
 let _firstPaintSnapshotChain = Promise.resolve();
+let lastBundledImage;
+
+function findBundledImage(url) {
+    const image = lastBundledImage?.deref();
+    return image && image.src === url && image.complete && image.naturalWidth > 0 ? image : null;
+}
+
+function rememberBundledImage(img) {
+    if (img.src?.startsWith('chrome-extension://')) lastBundledImage = new WeakRef(img);
+    return img;
+}
 
 function canFetchFromProvider(provider, apiKey) {
     return Boolean(provider) && (provider.requiresApiKey === false || Boolean(apiKey));
@@ -97,7 +108,7 @@ async function createFirstPaintPreviewDataUrl(sourceImageUrl) {
     if (!sourceImageUrl) return null;
 
     try {
-        const img = await loadImageForPreview(sourceImageUrl, FIRST_PAINT_IMAGE_LOAD_TIMEOUT_MS);
+        const img = findBundledImage(sourceImageUrl) || await loadImageForPreview(sourceImageUrl, FIRST_PAINT_IMAGE_LOAD_TIMEOUT_MS);
         const canvas = document.createElement('canvas');
         canvas.width = FIRST_PAINT_PREVIEW_WIDTH;
         canvas.height = FIRST_PAINT_PREVIEW_HEIGHT;
@@ -374,6 +385,8 @@ export async function compressImage(objectUrl, options = {}) {
 }
 
 export function preloadImage(url, timeout = 45000) {
+    const loaded = findBundledImage(url);
+    if (loaded) return Promise.resolve(loaded);
     return new Promise((resolve, reject) => {
         const img = new Image();
         img.decoding = 'async';
@@ -383,7 +396,7 @@ export function preloadImage(url, timeout = 45000) {
         timer = setTimeout(() => settle(() => { img.src = ''; reject(new Error(t('imageTimeout'))); }), timeout);
         img.onload = async () => {
             try { if (typeof img.decode === 'function') await img.decode(); } catch { }
-            settle(() => resolve(img));
+            settle(() => resolve(rememberBundledImage(img)));
         };
         img.onerror = () => settle(() => reject(new Error(t('imageLoadFailed'))));
         img.src = url;
@@ -721,7 +734,7 @@ function loadImage(url, timeoutMs = ANALYSIS_TIMEOUT_MS) {
             settle(() => reject(new Error('crop-image-timeout')));
         }, timeoutMs);
 
-        img.crossOrigin = 'anonymous';
+        if (!url.startsWith('chrome-extension://')) img.crossOrigin = 'anonymous';
         img.decoding = 'async';
 
         img.onload = async () => {
@@ -850,7 +863,7 @@ function computeCoverPosition(focalPoint, imageWidth, imageHeight, targetAspect)
 }
 
 async function analyzeImageForCrop(url, targetAspect) {
-    const img = await loadImage(url);
+    const img = findBundledImage(url) || rememberBundledImage(await loadImage(url));
 
     const originalWidth = img.naturalWidth || img.width || 0;
     const originalHeight = img.naturalHeight || img.height || 0;
@@ -935,6 +948,7 @@ export async function analyzeCropForBackground(url, targetAspect) {
 
 export function clearCropAnalysisCache() {
     _analysisCache.clear();
+    lastBundledImage = undefined;
 }
 
 export function getCropFallbackPosition() {

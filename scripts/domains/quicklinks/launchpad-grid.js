@@ -2,9 +2,15 @@ import { store } from './store.js';
 import { readCssVarMs, readCssVarString } from '../../shared/dom.js';
 import {
     createItemElement as createLaunchpadItem,
+    loadDeferredIcons,
     updateItemIcon as updateLaunchpadIcon,
     updateItemTitle as updateLaunchpadTitle
 } from './icon-renderer.js';
+
+function isNearbyPage(index, current, count) {
+    const distance = Math.abs(index - current);
+    return distance <= 1 || distance === count - 1;
+}
 
 const launchpadGridMethods = {
     _applyGridDensityValues(columns, rows) {
@@ -195,7 +201,8 @@ const launchpadGridMethods = {
 
         for (let pageIndex = 0; pageIndex < pageCount; pageIndex++) {
             const pageItems = store.getPage(pageIndex);
-            const pageEl = this._createPageElement(pageItems, pageIndex);
+            const deferImages = !isNearbyPage(pageIndex, this._state.currentPage, pageCount);
+            const pageEl = this._createPageElement(pageItems, pageIndex, deferImages);
             fragment.appendChild(pageEl);
         }
 
@@ -204,17 +211,18 @@ const launchpadGridMethods = {
         this._initSortables();
     },
 
-    _createPageElement(items, pageIndex) {
+    _createPageElement(items, pageIndex, deferImages = false) {
         const page = document.createElement('div');
         page.className = 'launchpad-page';
         page.dataset.page = String(pageIndex);
+        if (deferImages) page.dataset.deferredIcons = '1';
 
         const fragment = document.createDocumentFragment();
 
         if (Array.isArray(items)) {
             for (const item of items) {
                 if (item) {
-                    fragment.appendChild(this._createItemElement(item));
+                    fragment.appendChild(this._createItemElement(item, deferImages));
                 }
             }
         }
@@ -223,10 +231,10 @@ const launchpadGridMethods = {
         return page;
     },
 
-    _createItemElement(item) {
+    _createItemElement(item, deferImage = false) {
         // Folder items use dedicated renderer from launchpad-folder mixin
         if (item.type === 'folder') return this._createFolderElement(item);
-        return createLaunchpadItem(item, { classPrefix: 'launchpad', tagName: 'div', tabIndex: true });
+        return createLaunchpadItem(item, { classPrefix: 'launchpad', tagName: 'div', tabIndex: true, deferImage });
     },
 
     _rerenderPages() {
@@ -244,6 +252,7 @@ const launchpadGridMethods = {
         if (!this._dom.pagesContainer) return;
 
         const pages = this._dom.pagesContainer.querySelectorAll('.launchpad-page');
+        const count = store.getPageCount();
         pages.forEach((page) => {
             if (page.classList.contains('wrap-clone')) {
                 page.removeAttribute('aria-current');
@@ -253,6 +262,10 @@ const launchpadGridMethods = {
             const pageIndex = Number.parseInt(page.dataset.page, 10);
             const isActive = Number.isFinite(pageIndex) && pageIndex === this._state.currentPage;
 
+            if (page.dataset.deferredIcons && isNearbyPage(pageIndex, this._state.currentPage, count)) {
+                loadDeferredIcons(page, 'launchpad');
+                delete page.dataset.deferredIcons;
+            }
             page.classList.toggle('active', isActive);
             if (isActive) {
                 page.setAttribute('aria-current', 'page');

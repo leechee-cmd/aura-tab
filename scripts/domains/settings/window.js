@@ -303,19 +303,14 @@ let _instance = null;
 export function getMacSettingsWindow() {
     if (!_instance) {
         _instance = new MacSettingsWindow();
+        registerGeneralContent(_instance);
+        registerAppearanceContent(_instance);
+        registerDockContent(_instance);
+        registerDataContent(_instance);
+        registerAboutContent(_instance);
+        registerChangelogContent(_instance);
     }
     return _instance;
 }
 
 export const macSettingsWindow = getMacSettingsWindow();
-
-export function initMacSettings() {
-    const window = getMacSettingsWindow();
-    registerGeneralContent(window);
-    registerAppearanceContent(window);
-    registerDockContent(window);
-    registerDataContent(window);
-    registerAboutContent(window);
-    registerChangelogContent(window);
-    return window;
-}

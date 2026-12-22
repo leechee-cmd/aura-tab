@@ -1,4 +1,5 @@
 
+import { readCssVarMs, readCssVarString } from '../shared/dom.js';
 import { modalLayer } from '../platform/modal-layer.js';
 import { DisposableComponent } from '../platform/lifecycle.js';
 import { launchpad } from './quicklinks/launchpad.js';
@@ -9,6 +10,14 @@ import {
     matchesShortcutEvent,
     resolveShortcutSettings
 } from '../platform/shortcut-manager.js';
+
+function motionFrame(from, to) {
+    const dx = from.left - to.left + (from.width - to.width) / 2;
+    const dy = from.top - to.top + (from.height - to.height) / 2;
+    return { translate: `${dx}px ${dy}px`, scale: `${from.width / to.width} ${from.height / to.height}` };
+}
+
+const restingFrame = { translate: '0px 0px', scale: '1 1' };
 
 export class LayoutManager extends DisposableComponent {
     constructor({ backgroundSystem } = {}) {
@@ -22,6 +31,9 @@ export class LayoutManager extends DisposableComponent {
         this.searchInput = document.getElementById('searchInput');
         this.refreshBgBtn = document.getElementById('refreshBgBtn');
         this.isSearchActive = false;
+        this._searchAnimations = new Set();
+        this._exitGlass = null;
+        this._addDisposable(() => this._stopSearchMotion());
 
         this.cornerTopLeft = document.getElementById('cornerTopLeft');
         this.cornerTopRight = document.getElementById('cornerTopRight');
@@ -465,13 +477,76 @@ export class LayoutManager extends DisposableComponent {
         }
     }
 
+    _stopSearchMotion() {
+        for (const animation of this._searchAnimations) animation.cancel();
+        this._searchAnimations.clear();
+        this._exitGlass?.remove();
+        this._exitGlass = null;
+    }
+
+    _playSearchMotion(element, frames, timing) {
+        const animation = element.animate(frames, timing);
+        this._searchAnimations.add(animation);
+        animation.onfinish = () => {
+            this._searchAnimations.delete(animation);
+            if (element === this._exitGlass) {
+                element.remove();
+                this._exitGlass = null;
+            }
+        };
+    }
+
+    _collapseSearchGlass(from, to, timing) {
+        const glass = document.createElement('div');
+        glass.className = 'search-glass-exit';
+        glass.setAttribute('aria-hidden', 'true');
+        Object.assign(glass.style, {
+            left: `${from.left}px`, top: `${from.top}px`,
+            width: `${from.width}px`, height: `${from.height}px`
+        });
+        document.body.append(glass);
+        this._exitGlass = glass;
+        this._playSearchMotion(glass, [restingFrame, { ...motionFrame(to, from), opacity: 0 }], timing);
+        this._playSearchMotion(this.searchContainer, [{ opacity: 0 }, { opacity: 1 }], timing);
+    }
+
+    _setSearchShape(open) {
+        const root = document.documentElement;
+        const next = open ? '1' : '0';
+        if (root.dataset.searchOpen === next) return;
+        const box = this.searchContainer;
+        const animate = this.isInitialized && box?.animate && !document.hidden &&
+            !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const elements = animate ? [...this.layoutContainer.querySelectorAll('.clock, .date'), box] : [];
+        const before = elements.map(el => (el === box ? this._exitGlass ?? box : el).getBoundingClientRect());
+        this._stopSearchMotion();
+        root.dataset.searchOpen = next;
+        if (!animate) return;
+
+        const after = elements.map(el => el.getBoundingClientRect());
+        const timing = {
+            duration: readCssVarMs('--duration-normal', 250),
+            easing: readCssVarString('--ease-spring', 'ease-out')
+        };
+        elements.forEach((el, i) => {
+            const from = before[i];
+            const to = after[i];
+            if (Math.min(from.width, from.height, to.width, to.height) <= 0) return;
+            if (el === box && !open) {
+                this._collapseSearchGlass(from, to, timing);
+            } else {
+                this._playSearchMotion(el, [motionFrame(from, to), restingFrame], timing);
+            }
+        });
+    }
+
     toggleSearch(force, { focus = false } = {}) {
         this.isSearchActive = typeof force === 'boolean' ? force : !this.isSearchActive;
 
         // <html data-search-open> is the single source of the open/closed shape: the
         // first-paint script sets it before the first frame so the initial state costs
         // no animation, and CSS keys both the box and the clock shift off it.
-        document.documentElement.dataset.searchOpen = this.isSearchActive ? '1' : '0';
+        this._setSearchShape(this.isSearchActive);
 
         if (this.isSearchActive && focus && this.searchInput && !this.checkOpenModals()) {
             requestAnimationFrame(() => {

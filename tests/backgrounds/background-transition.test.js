@@ -1,7 +1,36 @@
 import { describe, expect, it, vi } from 'vitest';
-import { backgroundApplyMethods, runBackgroundTransition } from '../../scripts/domains/backgrounds/image-pipeline.js';
+import { analyzeCropForBackground, clearCropAnalysisCache, preloadImage, backgroundApplyMethods, runBackgroundTransition } from '../../scripts/domains/backgrounds/image-pipeline.js';
 
 describe('background transition pipeline', () => {
+    it('reuses the built-in image after crop analysis but never substitutes it for another URL', async () => {
+        const url = chrome.runtime.getURL('assets/backgrounds/Background1.jpg');
+        const loads = [];
+        const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+        vi.stubGlobal('Image', class {
+            complete = true;
+            naturalWidth = 96;
+            naturalHeight = 54;
+            set src(value) {
+                this.url = value;
+                loads.push(value);
+                queueMicrotask(() => this.onload?.());
+            }
+            get src() { return this.url; }
+        });
+        try {
+            await analyzeCropForBackground(url, 1.5);
+            const img = await preloadImage(url);
+            expect(img.crossOrigin).not.toBe('anonymous');
+            await preloadImage('blob:other');
+            await preloadImage('blob:other');
+            expect(loads).toEqual([url, 'blob:other', 'blob:other']);
+        } finally {
+            clearCropAnalysisCache();
+            context.mockRestore();
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('includes the painted background in the applied event', () => {
         const background = { id: 'new-bg', username: 'New author' };
         const eventSpy = vi.fn();
