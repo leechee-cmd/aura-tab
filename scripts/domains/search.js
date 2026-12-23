@@ -824,7 +824,9 @@ class Search extends DisposableComponent {
 
         // The site's own icon, straight out of the cache the dock already filled — a
         // first letter would make GitHub, Gitea and GitLab all look like "G".
-        const icon = createIconElement(item, 'searchlink');
+        // Suggestions are re-rendered on each keystroke. Waiting for the resolved icon
+        // avoids flashing a letter tile every time the list is rebuilt.
+        const icon = createIconElement(item, 'searchlink', false, { pendingFallback: false });
 
         const text = createElement('span', 'suggestion-text');
         text.appendChild(createElement('span', 'sr-only', t('searchQuickLinks')));

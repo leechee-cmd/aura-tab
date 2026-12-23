@@ -520,6 +520,141 @@ const launchpadGridMethods = {
         this._goToPage(this._state.currentPage + direction);
     },
 
+    _isBackgroundSurface(target) {
+        if (!target || typeof target.closest !== 'function') return false;
+        if (target.closest('.launchpad-item, .launchpad-indicator, .launchpad-search-bar')) return false;
+
+        return target === this._dom.overlay ||
+            target === this._dom.container ||
+            target.classList.contains('launchpad-pages-wrapper') ||
+            target.classList.contains('launchpad-pages') ||
+            target.classList.contains('launchpad-page') ||
+            target.classList.contains('launchpad-search-results');
+    },
+
+    _guardPageSwipe(swipe, event) {
+        event.preventDefault();
+    },
+
+    _attachPageSwipeGuards(swipe) {
+        swipe.preventSelection = (event) => this._guardPageSwipe(swipe, event);
+        document.addEventListener('selectstart', swipe.preventSelection, true);
+        document.addEventListener('dragstart', swipe.preventSelection, true);
+        document.body.classList.add('launchpad-page-dragging');
+        this._dom.overlay?.classList.add('page-dragging');
+    },
+
+    _detachPageSwipeGuards(swipe) {
+        if (!swipe) return;
+        if (swipe.preventSelection) {
+            document.removeEventListener('selectstart', swipe.preventSelection, true);
+            document.removeEventListener('dragstart', swipe.preventSelection, true);
+            swipe.preventSelection = null;
+        }
+        document.body.classList.remove('launchpad-page-dragging');
+        this._dom.overlay?.classList.remove('page-dragging');
+    },
+
+    _cancelPageSwipe() {
+        const swipe = this._pageSwipeState;
+        if (!swipe) return;
+        this._pageSwipeState = null;
+        this._detachPageSwipeGuards(swipe);
+        this._dom.pagesContainer?.style.removeProperty('transition');
+    },
+
+    _handlePagePointerDown(e) {
+        if (this._state.isDestroyed || !this._state.isOpen || this._state.isSearching || this._state.isPaused) return;
+        if (this._dragState.isDragging || this._pageSwipeState) return;
+        if (e.button !== 0 || e.pointerType === 'touch') return;
+        if (store.getPageCount() <= 1 || !this._isBackgroundSurface(e.target)) return;
+
+        const pages = this._dom.pagesContainer;
+        if (!pages) return;
+
+        const swipe = {
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            moved: false,
+            live: false
+        };
+        this._pageSwipeState = swipe;
+        this._attachPageSwipeGuards(swipe);
+        try {
+            this._dom.overlay?.setPointerCapture?.(e.pointerId);
+        } catch {
+            // Pointer may already be gone; the global overlay still receives events inside it.
+        }
+    },
+
+    _handlePagePointerMove(e) {
+        const swipe = this._pageSwipeState;
+        if (!swipe || swipe.pointerId !== e.pointerId) return;
+
+        const dx = e.clientX - swipe.startX;
+        const dy = e.clientY - swipe.startY;
+        if (!swipe.moved) {
+            if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
+            swipe.moved = true;
+        }
+
+        const pages = this._dom.pagesContainer;
+        if (!pages) return;
+        if (!swipe.live) {
+            swipe.live = true;
+            pages.style.transition = 'none';
+        }
+
+        const pageCount = store.getPageCount();
+        const atStart = this._state.currentPage <= 0 && dx > 0;
+        const atEnd = this._state.currentPage >= pageCount - 1 && dx < 0;
+        const offset = atStart || atEnd ? dx * 0.22 : dx;
+        swipe.offset = offset;
+        const base = -this._state.currentPage * 100;
+        const shift = offset < 0 ? `- ${Math.abs(offset)}px` : `+ ${offset}px`;
+        pages.style.transform = `translate3d(calc(${base}% ${shift}), 0, 0)`;
+        e.preventDefault?.();
+    },
+
+    _finishPagePointer(e, cancelled = false) {
+        const swipe = this._pageSwipeState;
+        if (!swipe || (e.pointerId !== undefined && swipe.pointerId !== e.pointerId)) return;
+
+        this._pageSwipeState = null;
+        this._detachPageSwipeGuards(swipe);
+        if (swipe.moved) this._suppressOverlayClickUntil = performance.now() + 250;
+
+        const pages = this._dom.pagesContainer;
+        if (pages?.style.transition === 'none') pages.style.removeProperty('transition');
+        if (!swipe.moved || !pages) return;
+
+        const deltaX = e.clientX - swipe.startX;
+        const deltaY = Math.abs(e.clientY - swipe.startY);
+        const pageCount = store.getPageCount();
+        const direction = deltaX < 0 ? 1 : -1;
+        const targetPage = this._state.currentPage + direction;
+        const canSwitch = !cancelled &&
+            this._state.isOpen && !this._state.isDestroyed && !this._state.isSearching &&
+            targetPage >= 0 && targetPage < pageCount &&
+            Math.abs(deltaX) > this._config.SWIPE.threshold &&
+            deltaY < this._config.SWIPE.maxDeltaY;
+
+        if (canSwitch) {
+            this._goToPage(targetPage, { force: true });
+        } else {
+            this._setPageTransform(-this._state.currentPage * 100, { animate: true });
+        }
+    },
+
+    _handlePagePointerUp(e) {
+        this._finishPagePointer(e);
+    },
+
+    _handlePagePointerCancel(e) {
+        this._finishPagePointer(e, true);
+    },
+
     _handleTouchStart(e) {
         if (this._state.isDestroyed || !this._state.isOpen || this._dragState.isDragging || this._state.isSearching) return;
         if (e.touches.length === 0) return;

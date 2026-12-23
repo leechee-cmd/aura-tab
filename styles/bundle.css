@@ -1338,6 +1338,10 @@ html:not([data-search-open='1']) .layout-container .search-container .search-inp
     object-fit: contain;
 }
 
+.searchlink-icon img:not([src]) {
+    visibility: hidden;
+}
+
 .searchlink-icon .icon-text-content {
     width: 100%;
     height: 100%;
@@ -2440,6 +2444,19 @@ html:not([data-search-open='1']) .layout-container .search-container .search-inp
     will-change: opacity;
 }
 
+.launchpad-overlay.page-dragging,
+.launchpad-overlay.page-dragging * {
+    cursor: grabbing !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+    -webkit-user-drag: none !important;
+}
+
+body.launchpad-page-dragging {
+    user-select: none !important;
+    -webkit-user-select: none !important;
+}
+
 .launchpad-overlay.active.paused {
 
     opacity: 0.6;
@@ -2860,7 +2877,7 @@ body.launchpad-dragging .launchpad-pages {
 }
 
 .launchpad-item.sortable-fallback {
-
+    opacity: 1 !important;
     filter: none;
 
     contain: none !important;
@@ -2982,6 +2999,31 @@ body.launchpad-dragging .launchpad-pages {
 
 .launchpad-page.in-drag .launchpad-item:not(.sortable-fallback):hover .launchpad-icon {
     background: transparent !important;
+}
+
+.launchpad-overlay.arranging .launchpad-page:not(.wrap-clone).active:not(.in-drag) .launchpad-item {
+    animation: launchpad-item-wiggle 180ms ease-in-out infinite alternate;
+}
+
+.launchpad-overlay.arranging .launchpad-page:not(.wrap-clone).active:not(.in-drag) .launchpad-item:nth-child(2n) {
+    animation-delay: -90ms;
+}
+
+.launchpad-overlay.arranging .launchpad-item.sortable-fallback,
+.launchpad-overlay.arranging .launchpad-item.sortable-chosen,
+.launchpad-overlay.arranging .launchpad-item.sortable-ghost {
+    animation: none;
+}
+
+@keyframes launchpad-item-wiggle {
+    from { rotate: -1deg; }
+    to { rotate: 1deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .launchpad-overlay.arranging .launchpad-item {
+        animation: none;
+    }
 }
 
 /* ─── Folder icon (2×2 thumbnail grid) ────────────────── */

@@ -60,7 +60,7 @@ export function getCacheKeyForItem(url, customIconUrl = '') {
     return buildIconCacheKey(url, customIconUrl);
 }
 
-function createImageIconContent(item, classPrefix, iconContainer) {
+function createImageIconContent(item, classPrefix, iconContainer, { pendingFallback = true } = {}) {
     const img = document.createElement('img');
     img.alt = '';
     img.draggable = false;
@@ -80,7 +80,7 @@ function createImageIconContent(item, classPrefix, iconContainer) {
         cacheKey: getCacheKeyForItem(itemUrl, customIconUrl),
         customIconUrl: customIconUrl || undefined,
         pageUrl: customIconUrl ? undefined : itemUrl,
-        onPending: customIconUrl ? undefined : showFallback,
+        onPending: customIconUrl || !pendingFallback ? undefined : showFallback,
         onResolved: () => {
             fallbackNode?.remove();
             fallbackNode = null;
@@ -99,9 +99,12 @@ function createImageIconContent(item, classPrefix, iconContainer) {
  * @param {string} [item.title] - Item title
  * @param {string} [item.icon] - Custom icon URL
  * @param {string} classPrefix - CSS class prefix ('quicklink' | 'launchpad')
+ * @param {boolean} [deferImage=false] - Render a text placeholder until the page is near the viewport
+ * @param {object} [options]
+ * @param {boolean} [options.pendingFallback=true] - Show the letter tile while the site icon loads
  * @returns {HTMLElement} The icon container element
  */
-export function createIconElement(item, classPrefix, deferImage = false) {
+export function createIconElement(item, classPrefix, deferImage = false, { pendingFallback = true } = {}) {
     const iconDiv = document.createElement('div');
     iconDiv.className = `${classPrefix}-icon`;
 
@@ -115,7 +118,7 @@ export function createIconElement(item, classPrefix, deferImage = false) {
         iconDiv.appendChild(createTextIconContent(item, classPrefix));
         deferredIcons.set(iconDiv, item);
     } else {
-        iconDiv.appendChild(createImageIconContent(item, classPrefix, iconDiv));
+        iconDiv.appendChild(createImageIconContent(item, classPrefix, iconDiv, { pendingFallback }));
     }
     return iconDiv;
 }

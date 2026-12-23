@@ -75,6 +75,43 @@ describe('Launchpad page transitions', () => {
         vi.useRealTimers();
     });
 
+    it('swipes pages from empty space with a mouse but not from an item', () => {
+        harness._state.isOpen = true;
+        harness._state.isSearching = false;
+        harness._state.isPaused = false;
+        harness._state.currentPage = 1;
+        harness._dragState = { isDragging: false, canOperate: true };
+        harness._dom.overlay = document.createElement('div');
+        harness._dom.container = harness._dom.pagesContainer;
+        harness._config.SWIPE = { threshold: 50, maxDeltaY: 100 };
+        harness._goToPage = vi.fn((next) => { harness._state.currentPage = ((next % 4) + 4) % 4; });
+        const page = harness._dom.pagesContainer.querySelector('.launchpad-page');
+        const item = page.querySelector('.launchpad-item');
+        const event = (target, x, y = 100) => ({
+            button: 0, pointerType: 'mouse', pointerId: 7, target, clientX: x, clientY: y
+        });
+
+        harness._handlePagePointerDown(event(item, 200));
+        harness._handlePagePointerUp(event(item, 100));
+        expect(harness._goToPage).not.toHaveBeenCalled();
+
+        harness._handlePagePointerDown(event(page, 200));
+        expect(harness._dom.overlay.classList.contains('page-dragging')).toBe(true);
+        expect(document.body.classList.contains('launchpad-page-dragging')).toBe(true);
+        harness._handlePagePointerMove(event(page, 140));
+        expect(harness._dom.pagesContainer.style.transform).toBe('translate3d(calc(-100% - 60px), 0, 0)');
+        harness._handlePagePointerUp(event(page, 120));
+        expect(harness._goToPage).toHaveBeenCalledWith(2, { force: true });
+        expect(performance.now()).toBeLessThan(harness._suppressOverlayClickUntil);
+        expect(document.body.classList.contains('launchpad-page-dragging')).toBe(false);
+
+        harness._handlePagePointerDown(event(page, 200));
+        harness._handlePagePointerMove(event(page, 240));
+        expect(harness._dom.pagesContainer.style.transform).toBe('translate3d(calc(-200% + 40px), 0, 0)');
+        harness._handlePagePointerUp(event(page, 270));
+        expect(harness._goToPage).toHaveBeenLastCalledWith(1, { force: true });
+    });
+
     it('keeps distant links in order but loads their icons only when in reach', () => {
         const items = Array.from({ length: 6 }, (_, i) => ({
             _id: `id-${i}`, title: `Site ${i}`, url: `https://example.org/${i}`, icon: 'assets/icons/photo.jpg'

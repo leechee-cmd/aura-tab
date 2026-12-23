@@ -48,6 +48,7 @@ const launchpadDragMethods = {
             chosenClass: 'sortable-chosen',
             forceFallback: true,
             fallbackOnBody: true,
+            supportPointer: true,
             fallbackClass: 'sortable-fallback',
             fallbackTolerance: this._config.SORTABLE.fallbackTolerance,
             touchStartThreshold: this._config.SORTABLE.touchStartThreshold,
@@ -63,10 +64,125 @@ const launchpadDragMethods = {
         };
     },
 
+    _getGridPageOrder() {
+        const pages = Array.from(this._dom.pagesContainer?.querySelectorAll('.launchpad-page:not(.wrap-clone)') || [])
+            .map(page => Array.from(page.children)
+                .filter(item => item.classList.contains('launchpad-item'))
+                .map(item => item.dataset.id)
+                .filter(Boolean));
+        while (pages.length > 1 && pages[pages.length - 1].length === 0) pages.pop();
+        return pages;
+    },
+
+    _clearGridDragSnapshot() {
+        this._gridDragSnapshot = null;
+        this._gridDragPointerId = null;
+        this._gridDraggedItem = null;
+    },
+
+    _enterArrangeMode() {
+        if (this._state.isDestroyed || !this._state.isOpen || this._state.isArranging) return;
+        this._state.isArranging = true;
+        this._dom.overlay?.classList.add('arranging');
+    },
+
+    _cancelGridDrag({ render = true } = {}) {
+        if (!this._dragState.isDragging) return false;
+
+        this._cancelGridDragPending = true;
+        this._cancelGridDragRender = render;
+        this._stopAutoPaging();
+        this._timers.clearTimeout('ghostPage');
+        this._timers.clearTimeout('ghostPageRetry');
+        this._timers.cancelAnimationFrame('dragStart');
+
+        const pointerId = this._gridDragPointerId;
+        const cancelEvent = typeof PointerEvent === 'function'
+            ? new PointerEvent('pointercancel', {
+                bubbles: true,
+                cancelable: true,
+                pointerId: Number.isFinite(pointerId) ? pointerId : 1,
+                pointerType: this._gridDragPointerType || 'mouse'
+            })
+            : new Event('pointercancel', { bubbles: true, cancelable: true });
+        document.dispatchEvent(cancelEvent);
+        if (this._cancelGridDragPending) this._finishCanceledGridDrag();
+        return true;
+    },
+
+    _clearCanceledDragClickGuard() {
+        if (this._cancelClickOnRelease) {
+            window.removeEventListener('pointerup', this._cancelClickOnRelease, true);
+            window.removeEventListener('pointercancel', this._cancelClickOnRelease, true);
+            this._cancelClickOnRelease = null;
+        }
+        this._timers?.clearTimeout?.('canceledDragClickGuard');
+        this._suppressCanceledDragClick = false;
+    },
+
+    _armCanceledDragClickGuard() {
+        this._clearCanceledDragClickGuard();
+        this._suppressCanceledDragClick = true;
+        const onRelease = () => {
+            if (this._cancelClickOnRelease === onRelease) {
+                window.removeEventListener('pointerup', onRelease, true);
+                window.removeEventListener('pointercancel', onRelease, true);
+                this._cancelClickOnRelease = null;
+            }
+            this._timers.setTimeout('canceledDragClickGuard', () => {
+                this._suppressCanceledDragClick = false;
+            }, 80);
+        };
+        this._cancelClickOnRelease = onRelease;
+        window.addEventListener('pointerup', onRelease, true);
+        window.addEventListener('pointercancel', onRelease, true);
+    },
+
+    _finishCanceledGridDrag() {
+        const snapshot = this._gridDragSnapshot;
+        const item = this._gridDraggedItem;
+        const render = this._cancelGridDragRender !== false;
+        this._cancelGridDragPending = false;
+        this._cancelGridDragRender = true;
+        this._dragState.reset();
+        this._stopAutoPaging();
+        this._timers.clearTimeout('ghostPage');
+        this._timers.clearTimeout('ghostPageRetry');
+        this._timers.clearTimeout('cleanupGhost');
+        this._ghostPageState = { created: false, pending: false };
+        this._pendingFolderMerge = null;
+        this._currentDraggedId = null;
+        this._folderMergeHoverTarget = null;
+        this._folderMergeHoverStartTime = 0;
+        this._suppressSortSwap = false;
+        this._clearFolderMergeHover();
+        this._restoreFallbackDragStyles({ item });
+        this._clearDragClasses();
+        document.body.classList.remove('launchpad-dragging', 'app-dragging');
+        this._dom.container?.classList.remove('launchpad-dragging');
+        this._exitArrangeMode();
+        this._clearGridDragSnapshot();
+        this._armCanceledDragClickGuard();
+
+        if (!snapshot) return;
+        void store.reorderFromDom(snapshot, { silent: true }).then(() => {
+            if (render && !this._state.isDestroyed && this._state.isOpen) this._rerenderPages();
+        }).catch((error) => {
+            console.warn('[Launchpad] Failed to restore canceled drag:', error);
+        });
+    },
+
     _handleDragStart(evt) {
         if (this._state.isDestroyed) return;
 
+        this._suppressPostDragClick = false;
+        this._timers.clearTimeout('postDragClick');
         this._dragState.startDrag();
+        this._gridDragSnapshot = this._getGridPageOrder();
+        this._gridDragSourcePage = evt.from || evt.item?.closest('.launchpad-page') || null;
+        this._gridDragPointerId = evt.originalEvent?.pointerId ?? null;
+        this._gridDragPointerType = evt.originalEvent?.pointerType || 'mouse';
+        this._gridDraggedItem = evt.item || null;
         this._ghostPageState = { created: false, pending: false };
         this._pendingRerender = false;
 
@@ -105,9 +221,19 @@ const launchpadDragMethods = {
     },
 
     _handleDragEnd(evt) {
-        if (this._state.isDestroyed) return;
+        if (this._cancelGridDragPending) {
+            this._finishCanceledGridDrag();
+            return;
+        }
+        if (this._state.isDestroyed || !this._dragState.isDragging) return;
 
+        const gridOrderChanged = JSON.stringify(this._gridDragSnapshot) !== JSON.stringify(this._getGridPageOrder());
+        this._clearGridDragSnapshot();
         this._dragState.endDrag();
+        this._suppressPostDragClick = true;
+        this._timers.setTimeout('postDragClick', () => {
+            this._suppressPostDragClick = false;
+        }, 180);
 
         this._stopAutoPaging();
         this._timers.clearTimeout('ghostPage');
@@ -162,6 +288,7 @@ const launchpadDragMethods = {
 
             this._syncOrderFromDom({ silent: true }).then(() => {
                 if (this._state.isDestroyed || !this._state.isOpen || this._dragState.isDragging) return;
+                if (gridOrderChanged) this._enterArrangeMode();
 
                 this._timers.requestAnimationFrame('dragEndPhase2', () => {
                     if (this._state.isDestroyed || !this._state.isOpen || this._dragState.isDragging) return;

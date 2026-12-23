@@ -160,6 +160,7 @@ class Launchpad {
             isInitialized: false,
             isDestroyed: false,
             isPaused: false,
+            isArranging: false,
             openFolderId: null
         };
 
@@ -212,6 +213,18 @@ class Launchpad {
         };
 
         this._swipeState = { startX: 0, startY: 0 };
+        this._pageSwipeState = null;
+        this._suppressOverlayClickUntil = 0;
+        this._gridDragSnapshot = null;
+        this._gridDragPointerId = null;
+        this._gridDragPointerType = 'mouse';
+        this._gridDraggedItem = null;
+        this._cancelGridDragPending = false;
+        this._cancelGridDragRender = true;
+        this._suppressCanceledDragClick = false;
+        this._suppressPostDragClick = false;
+        this._cancelClickOnRelease = null;
+        this._arrangeEscapeRemover = null;
         this._lastPointerPosition = { x: 0, y: 0 };
         this._folderLastPointerPosition = { x: 0, y: 0 };
         this._dragStyleBackup = null;
@@ -231,6 +244,11 @@ class Launchpad {
             containerContextMenu: this._handleContainerContextMenu.bind(this),
             touchStart: this._handleTouchStart.bind(this),
             touchEnd: this._handleTouchEnd.bind(this),
+            pagePointerDown: this._handlePagePointerDown.bind(this),
+            pagePointerMove: this._handlePagePointerMove.bind(this),
+            pagePointerUp: this._handlePagePointerUp.bind(this),
+            pagePointerCancel: this._handlePagePointerCancel.bind(this),
+            arrangeEscapeCapture: this._handleArrangeEscapeCapture.bind(this),
             pointerMove: this._handlePointerMove.bind(this),
             pointerMoveFolder: this._handleFolderPointerMove.bind(this),
             resize: this._handleResize.bind(this)
@@ -287,6 +305,10 @@ class Launchpad {
 
     destroy() {
         if (this._state.isDestroyed) return;
+        if (this._dragState.isDragging) this._cancelGridDrag({ render: false });
+        this._clearCanceledDragClickGuard?.();
+        this._cancelPageSwipe?.();
+        this._exitArrangeMode();
         this._state.isDestroyed = true;
 
         if (this._state.isOpen) {
@@ -346,6 +368,10 @@ class Launchpad {
 
         if (this._dom.overlay) {
             this._events.add(this._dom.overlay, 'click', this._boundHandlers.overlayClick);
+            this._events.add(this._dom.overlay, 'pointerdown', this._boundHandlers.pagePointerDown);
+            this._events.add(this._dom.overlay, 'pointermove', this._boundHandlers.pagePointerMove);
+            this._events.add(this._dom.overlay, 'pointerup', this._boundHandlers.pagePointerUp);
+            this._events.add(this._dom.overlay, 'pointercancel', this._boundHandlers.pagePointerCancel);
         }
 
         if (this._dom.container) {
@@ -488,6 +514,7 @@ class Launchpad {
         modalLayer.bringToFront(MODAL_ID);
 
         this._keydownRemover = this._events.add(document, 'keydown', this._boundHandlers.keydown);
+        this._arrangeEscapeRemover = this._events.add(window, 'keydown', this._boundHandlers.arrangeEscapeCapture, { capture: true });
         this._resizeRemover = this._events.add(window, 'resize', this._boundHandlers.resize, { passive: true });
 
         if (this._dom.container) {
@@ -507,6 +534,9 @@ class Launchpad {
     close() {
         if (this._state.isDestroyed || !this._dom.overlay) return;
         if (!this._state.isOpen) return;
+
+        if (this._dragState.isDragging) this._cancelGridDrag({ render: false });
+        this._exitArrangeMode();
 
         if (this._state.isSearching && this._state.searchQuery) {
             this._clearSearch();
@@ -528,6 +558,8 @@ class Launchpad {
 
         this._cleanupGlobalListeners();
         this._cleanupTimersAndRAFs();
+        this._clearCanceledDragClickGuard?.();
+        this._suppressPostDragClick = false;
 
         document.body.classList.remove('launchpad-dragging');
         document.body.classList.remove('launchpad-folder-dragging');
@@ -556,6 +588,10 @@ class Launchpad {
         if (this._keydownRemover) {
             this._keydownRemover();
             this._keydownRemover = null;
+        }
+        if (this._arrangeEscapeRemover) {
+            this._arrangeEscapeRemover();
+            this._arrangeEscapeRemover = null;
         }
         if (this._wheelRemover) {
             this._wheelRemover();
@@ -592,14 +628,21 @@ class Launchpad {
         this._timers.cancelAnimationFrame('folderDragFinalize');
         this._timers.cancelAnimationFrame('pageTransitionRestore');
         this._timers.cancelAnimationFrame('pageWrapStart');
+        this._timers.clearTimeout('postDragClick');
+        this._timers.clearTimeout('canceledDragClickGuard');
         this._deferredRerenderExecutor?.cancel();
     }
 
     _resetInternalState() {
+        this._clearCanceledDragClickGuard?.();
+        this._suppressPostDragClick = false;
         this._ghostPageState = { created: false, pending: false };
         this._folderGhostPageState = { created: false, pending: false };
         this._folderGridDirty = false;
         this._folderGridNeedsFullRerender = false;
+        this._cancelPageSwipe?.();
+        this._exitArrangeMode();
+        this._suppressOverlayClickUntil = 0;
         this._clearSearch();
         this._resetFolderDragSession?.();
         this._restoreFallbackDragStyles(null);
@@ -622,9 +665,37 @@ class Launchpad {
         restoreFocus(prev, { excludeRoot: this._dom.overlay });
     }
 
+    _handleArrangeEscapeCapture(e) {
+        if (e.key !== 'Escape' || this._state.isDestroyed || !this._state.isOpen || this._state.isPaused) return;
+        if (this._dragState.isDragging) {
+            e.preventDefault();
+            e.stopPropagation();
+            this._cancelGridDrag();
+            return;
+        }
+        if (this._state.isArranging) {
+            e.preventDefault();
+            e.stopPropagation();
+            this._exitArrangeMode();
+        }
+    }
+
     _handleKeydown(e) {
         if (this._state.isDestroyed || !this._state.isOpen) return;
         if (this._state.isPaused) return;
+
+        if (e.key === 'Escape' && this._dragState.isDragging) {
+            e.preventDefault();
+            e.stopPropagation();
+            this._cancelGridDrag();
+            return;
+        }
+        if (e.key === 'Escape' && this._state.isArranging) {
+            e.preventDefault();
+            e.stopPropagation();
+            this._exitArrangeMode();
+            return;
+        }
 
         if (e.key === 'Tab') {
             this._trapFocus(e);
@@ -643,6 +714,7 @@ class Launchpad {
                 const id = itemEl.dataset.id;
                 const item = store.getItem(id);
                 if (item) {
+                    this._exitArrangeMode();
                     this._handleItemClick(item);
                 }
                 break;
@@ -662,29 +734,27 @@ class Launchpad {
         }
     }
 
+    _exitArrangeMode() {
+        if (!this._state.isArranging) return;
+        this._state.isArranging = false;
+        this._dom.overlay?.classList.remove('arranging');
+    }
+
     _handleOverlayClick(e) {
         if (this._state.isDestroyed || this._dragState.isDragging) return;
         if (!this._dragState.canOperate) return;
+        if (this._suppressCanceledDragClick || this._suppressPostDragClick) return;
+        if (performance.now() < this._suppressOverlayClickUntil) return;
 
         if (!modalLayer.shouldHandleClick(modalLayer.constructor.LEVEL.OVERLAY)) {
             return;
         }
 
-        const target = e.target;
-
-        if (target.closest('.launchpad-item')) return;
-        if (target.closest('.launchpad-indicator')) return;
-        if (target.closest('.launchpad-search-bar')) return;
-
-        const isBackgroundClick =
-            target === this._dom.overlay ||
-            target === this._dom.container ||
-            target.classList.contains('launchpad-pages-wrapper') ||
-            target.classList.contains('launchpad-pages') ||
-            target.classList.contains('launchpad-page') ||
-            target.classList.contains('launchpad-search-results');
-
-        if (isBackgroundClick) {
+        if (this._isBackgroundSurface(e.target)) {
+            if (this._state.isArranging) {
+                this._exitArrangeMode();
+                return;
+            }
             this.close();
         }
     }
@@ -815,11 +885,18 @@ class Launchpad {
     _handleContainerClick(e) {
         if (this._state.isDestroyed || !this._state.isOpen) return;
         if (!this._dragState.canOperate) return;
+        if (this._suppressCanceledDragClick || this._suppressPostDragClick) return;
+
+        if (e.target.closest?.('.launchpad-search-bar')) {
+            this._exitArrangeMode();
+            return;
+        }
 
         const tagEl = e.target.closest('.launchpad-item-tag');
         if (tagEl && tagEl.dataset.tag) {
             e.preventDefault();
             e.stopPropagation();
+            this._exitArrangeMode();
             const tag = tagEl.dataset.tag;
             this._triggerTagSearch(tag);
             return;
@@ -829,6 +906,7 @@ class Launchpad {
         if (moreEl && moreEl.dataset.allTags) {
             e.preventDefault();
             e.stopPropagation();
+            this._exitArrangeMode();
             this._expandAllTags(moreEl);
             return;
         }
@@ -836,13 +914,13 @@ class Launchpad {
         const itemEl = e.target.closest('.launchpad-item');
         if (!itemEl) return;
         if (e.target.closest('.launchpad-item-tags')) return;
-
         e.preventDefault();
         e.stopPropagation();
 
         const id = itemEl.dataset.id;
         const item = store.getItem(id);
         if (!item) return;
+        this._exitArrangeMode();
 
         // Folder click → open folder overlay instead of navigating
         if (item.type === 'folder') {
