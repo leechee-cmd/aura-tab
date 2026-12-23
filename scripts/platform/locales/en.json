@@ -279,6 +279,7 @@
     "settingsOpenFailed": "Could not open settings. Reload the page and try again.",
     "ariaMinimize": "Minimize",
     "ariaExpand": "Expand",
+    "ariaRestore": "Restore window size",
     "macSettingsTheme": "Theme",
     "macSettingsDarkMode": "Dark Mode",
     "macSettingsDockAppearance": "Appearance",

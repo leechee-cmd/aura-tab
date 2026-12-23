@@ -19,7 +19,7 @@ parent: lychee-architecture
 | 设置读取（`settings-contract`） | 唯一入口。任何读取都带默认值，避免 `undefined` 漏进业务 |
 | 设置写入（`settings-repo`） | 唯一入口。读-改-写在命名锁上串行，不互相覆盖 |
 | 模态层（`modal-layer`） | 决定按 `Esc` 归谁、点外面算不算关闭、谁在最上层 |
-| 页内窗口（`mac-window-base`） | 拖动、缩放、最小化、位置钳制；各窗口只覆写样式钩子 |
+| 页内窗口（`mac-window-base`） | 拖动、缩放、最小化、展开/恢复并重置拖动位置、位置钳制；各窗口只覆写样式钩子 |
 | 图标抓取桥（`icon-fetch-bridge`） | 页面侧的协议一端；另一端在后台服务与隐藏页面 |
 | 备份（`backup-manager`） | 打包与还原；还原先写暂存库，校验通过才切换 |
 | 工具栏图标（`toolbar-icon-*`） | **遗留代码**：功能已移除，只用于从旧备份还原 |

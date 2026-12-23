@@ -279,6 +279,7 @@
     "settingsOpenFailed": "無法開啟設定，請重新載入頁面後再試。",
     "ariaMinimize": "最小化",
     "ariaExpand": "展開",
+    "ariaRestore": "還原視窗大小",
     "macSettingsTheme": "主題",
     "macSettingsDarkMode": "深色模式",
     "macSettingsDockAppearance": "外觀",

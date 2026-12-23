@@ -1,5 +1,6 @@
 
 import { DisposableComponent } from './lifecycle.js';
+import { t } from './i18n.js';
 import { modalLayer } from './modal-layer.js';
 import { blurActiveElementWithin, restoreFocus } from '../shared/focus-restoration.js';
 import { WindowDragController, WindowResizeController } from './window-interaction.js';
@@ -195,6 +196,7 @@ export class MacWindowBase extends DisposableComponent {
         if (expandBtn) {
             this._events.add(expandBtn, 'click', () => this._toggleExpanded());
         }
+        this._syncExpandButton();
 
         this._events.add(this._window, 'mousedown', () => {
             modalLayer.bringToFront(this._getModalId());
@@ -230,10 +232,20 @@ export class MacWindowBase extends DisposableComponent {
         }
     }
 
+    _syncExpandButton() {
+        const expandBtn = this._window?.querySelector(this._getExpandButtonSelector());
+        if (!expandBtn) return;
+        const expanded = this._isExpanded === true;
+        expandBtn.setAttribute('aria-expanded', String(expanded));
+        expandBtn.setAttribute('aria-label', t(expanded ? 'ariaRestore' : 'ariaExpand') || (expanded ? 'Restore' : 'Expand'));
+    }
+
     _toggleExpanded() {
         if (!this._window) return;
         this._isExpanded = !this._isExpanded;
         this._window.classList.toggle('is-expanded', this._isExpanded);
+        this._dragController?.resetPosition();
+        this._syncExpandButton();
     }
 
     get isOpen() {
@@ -285,6 +297,7 @@ export class MacWindowBase extends DisposableComponent {
     close() {
         this._hide();
         this._resetState();
+        this._syncExpandButton();
     }
 
     _hide() {

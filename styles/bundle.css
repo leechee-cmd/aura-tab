@@ -5929,6 +5929,13 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
     pointer-events: auto;
 }
 
+.mac-window.is-expanded {
+    width: 95vw;
+    max-width: 1400px;
+    height: 90vh;
+    max-height: 900px;
+}
+
 .mac-window.is-user-dragging,
 .mac-window.is-resizing {
     transition: none !important;

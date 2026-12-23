@@ -223,6 +223,35 @@ describe('MacSettingsWindow', () => {
 
         settingsWindow.destroy();
     });
+
+    it('toggles the green expand button, resets drag offset, and restores state on close', () => {
+        return createSettingsWindow().then((settingsWindow) => {
+            settingsWindow.open();
+            const settingsEl = document.getElementById('macSettingsWindow');
+            const expandBtn = document.getElementById('macSettingsExpand');
+
+            settingsEl.style.setProperty('--mac-window-drag-x', '120px');
+            settingsEl.style.setProperty('--mac-window-drag-y', '60px');
+
+            expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
+            expandBtn.click();
+            expect(settingsEl.classList.contains('is-expanded')).toBe(true);
+            expect(expandBtn.getAttribute('aria-expanded')).toBe('true');
+            expect(settingsEl.style.getPropertyValue('--mac-window-drag-x')).toBe('');
+            expect(settingsEl.style.getPropertyValue('--mac-window-drag-y')).toBe('');
+
+            expandBtn.click();
+            expect(settingsEl.classList.contains('is-expanded')).toBe(false);
+            expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
+
+            expandBtn.click();
+            settingsWindow.close();
+            expect(settingsEl.classList.contains('is-expanded')).toBe(false);
+            expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
+
+            settingsWindow.destroy();
+        });
+    });
 });
 
 // ===== from tests/settings/select-menu.test.js =====
