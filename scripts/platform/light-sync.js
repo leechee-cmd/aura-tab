@@ -410,7 +410,7 @@ async function smartRestoreSyncArea(newData) {
     return cleaned;
 }
 
-export async function checkRemoteSync({ force = false, requireEnabled = true } = {}) {
+export async function checkRemoteSync({ force = false, requireEnabled = true, autoPull = true } = {}) {
     return enqueueSyncTask(async () => {
         const now = Date.now();
         let state = await ensureDeviceIdentity(await getLightSyncState());
@@ -469,6 +469,38 @@ export async function checkRemoteSync({ force = false, requireEnabled = true } =
 
         if (remoteSnap.revision > state.baseRevision) {
             const localDiverged = Boolean(state.lastPushedHash && localHash !== state.lastPushedHash);
+            const canSilentAutoPull = (
+                autoPull &&
+                state.enabled &&
+                state.baseRevision > 0 &&
+                Boolean(state.lastPushedHash) &&
+                !localDiverged
+            );
+
+            if (canSilentAutoPull) {
+                const restoredData = await smartRestoreSyncArea(remoteSnap.data);
+                const restoredHash = await computeSyncContentHash(restoredData);
+                state = await saveLightSyncState({
+                    ...state,
+                    baseRevision: remoteSnap.revision,
+                    lastPushedHash: restoredHash,
+                    lastCheckedAt: now,
+                    lastSyncedAt: now,
+                    lastError: '',
+                    lastAction: 'pulled',
+                    dismissedRevision: 0,
+                    pendingRemote: null,
+                    remoteHead,
+                    history: remoteSnap.history
+                });
+                await notifyPagesOfSyncUpdate({
+                    status: 'auto_pulled',
+                    deviceName: remoteSnap.deviceName,
+                    revision: remoteSnap.revision
+                });
+                return { status: 'auto_pulled', state, snapshot: remoteSnap };
+            }
+
             const reason = localDiverged ? 'conflict' : 'remote_newer';
             const suppressed = !force && state.dismissedRevision === remoteSnap.revision;
             state = await saveLightSyncState({

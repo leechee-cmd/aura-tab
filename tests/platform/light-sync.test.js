@@ -307,4 +307,59 @@ describe('light-sync', () => {
         expect(nextPush.status).toBe('pushed');
         expect(nextPush.state.baseRevision).toBe(3);
     });
+
+    it('silently auto-pulls newer remote snapshot when local has not diverged', async () => {
+        setStorageData({ uiTheme: 'light', showSeconds: false }, 'sync');
+        await updateLightSyncConfig({ enabled: true, deviceName: 'Home PC' });
+        const pushRes = await pushLightSync();
+        expect(pushRes.state.baseRevision).toBe(1);
+
+        const remoteData = { uiTheme: 'dark', showSeconds: true };
+        remoteFiles.set(LIGHT_SYNC_LATEST_FILE, JSON.stringify({
+            schema: LIGHT_SYNC_SCHEMA,
+            schemaVersion: LIGHT_SYNC_SCHEMA_VERSION,
+            revision: 2,
+            updatedAt: '2026-12-25T04:00:00.000Z',
+            deviceId: 'dev_phone',
+            deviceName: 'Phone · Android',
+            contentHash: await computeSyncContentHash(remoteData),
+            history: [],
+            data: remoteData
+        }));
+
+        const checkRes = await checkRemoteSync({ force: true });
+        expect(checkRes.status).toBe('auto_pulled');
+        expect(checkRes.state.pendingRemote).toBeNull();
+        expect(checkRes.state.baseRevision).toBe(2);
+        expect(getStorageData('sync').uiTheme).toBe('dark');
+        expect(getStorageData('sync').showSeconds).toBe(true);
+    });
+
+    it('shows conflict banner instead of auto-pulling when both local and remote diverged', async () => {
+        setStorageData({ uiTheme: 'light', showSeconds: false }, 'sync');
+        await updateLightSyncConfig({ enabled: true, deviceName: 'Home PC' });
+        await pushLightSync();
+
+        // Local change after r1
+        setStorageData({ uiTheme: 'light', showSeconds: true, localEdit: true }, 'sync');
+        // Remote change to r2
+        const remoteData = { uiTheme: 'dark', showSeconds: false };
+        remoteFiles.set(LIGHT_SYNC_LATEST_FILE, JSON.stringify({
+            schema: LIGHT_SYNC_SCHEMA,
+            schemaVersion: LIGHT_SYNC_SCHEMA_VERSION,
+            revision: 2,
+            updatedAt: '2026-12-25T04:00:00.000Z',
+            deviceId: 'dev_phone',
+            deviceName: 'Phone · Android',
+            contentHash: await computeSyncContentHash(remoteData),
+            history: [],
+            data: remoteData
+        }));
+
+        const checkRes = await checkRemoteSync({ force: true });
+        expect(checkRes.status).toBe('conflict');
+        expect(checkRes.state.pendingRemote?.reason).toBe('conflict');
+        expect(getStorageData('sync').localEdit).toBe(true);
+        expect(getStorageData('sync').uiTheme).toBe('light');
+    });
 });

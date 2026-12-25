@@ -1,6 +1,6 @@
 import { t } from './i18n.js';
 import { confirmDialog } from '../shared/confirm-dialog.js';
-import { toast } from '../shared/toast.js';
+import { toast, TOAST_ICONS } from '../shared/toast.js';
 import {
     LIGHT_SYNC_STATE_KEY,
     LIGHT_SYNC_UPDATED_MESSAGE,
@@ -59,16 +59,24 @@ function renderBanner(pending) {
     banner.className = `light-sync-banner${isConflict ? ' is-conflict' : ''}`;
     banner.dataset.revision = String(pending.revision);
 
+    const content = doc.createElement('div');
+    content.className = 'toast-content';
+
+    const iconWrapper = doc.createElement('span');
+    iconWrapper.className = 'toast-icon';
+    iconWrapper.innerHTML = isConflict ? TOAST_ICONS.warning : TOAST_ICONS.info;
+
     const text = doc.createElement('span');
-    text.className = 'light-sync-banner__text';
+    text.className = 'toast-text';
     text.textContent = getBannerText(pending);
+    content.append(iconWrapper, text);
 
     const actions = doc.createElement('div');
     actions.className = 'light-sync-banner__actions';
 
     const restoreBtn = doc.createElement('button');
     restoreBtn.type = 'button';
-    restoreBtn.className = 'light-sync-banner__btn light-sync-banner__btn--primary';
+    restoreBtn.className = 'toast-action light-sync-banner__btn--primary';
     restoreBtn.textContent = t('lightSyncRestoreAction') || 'Restore';
     restoreBtn.addEventListener('click', () => {
         void handleBannerRestore(pending);
@@ -76,14 +84,14 @@ function renderBanner(pending) {
 
     const dismissBtn = doc.createElement('button');
     dismissBtn.type = 'button';
-    dismissBtn.className = 'light-sync-banner__btn';
+    dismissBtn.className = 'toast-action light-sync-banner__btn--dismiss';
     dismissBtn.textContent = t('lightSyncDismissAction') || 'Ignore';
     dismissBtn.addEventListener('click', () => {
         void dismissRemoteSync(pending.revision).then(() => removeBanner());
     });
 
     actions.append(restoreBtn, dismissBtn);
-    banner.replaceChildren(text, actions);
+    banner.replaceChildren(content, actions);
 }
 
 async function handleBannerRestore(pending) {
@@ -142,16 +150,39 @@ export async function refreshLightSyncBanner() {
     }
 }
 
+function notifyAutoPulled(deviceName, revision) {
+    const device = deviceName || t('lightSyncUnknownDevice') || 'Another device';
+    const message = formatTemplate(
+        t('lightSyncAutoPulled') || 'Auto-synced from {device} ({rev})',
+        { device, rev: `r${revision}` }
+    );
+    toast(message, { type: 'info', duration: 2200 });
+}
+
 export function initLightSyncUI() {
     if (_initialized) return;
     _initialized = true;
 
     void refreshLightSyncBanner();
-    void checkRemoteSync({ force: false }).then(() => refreshLightSyncBanner()).catch(() => {});
+    void checkRemoteSync({ force: false })
+        .then((res) => {
+            if (res?.status === 'auto_pulled' && res.snapshot) {
+                notifyAutoPulled(res.snapshot.deviceName, res.snapshot.revision);
+            }
+            return refreshLightSyncBanner();
+        })
+        .catch(() => {});
 
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState !== 'visible') return;
-        void checkRemoteSync({ force: false }).then(() => refreshLightSyncBanner()).catch(() => {});
+        void checkRemoteSync({ force: false })
+            .then((res) => {
+                if (res?.status === 'auto_pulled' && res.snapshot) {
+                    notifyAutoPulled(res.snapshot.deviceName, res.snapshot.revision);
+                }
+                return refreshLightSyncBanner();
+            })
+            .catch(() => {});
     });
 
     if (chrome?.storage?.onChanged?.addListener) {
@@ -164,6 +195,9 @@ export function initLightSyncUI() {
     if (chrome?.runtime?.onMessage?.addListener) {
         chrome.runtime.onMessage.addListener((message) => {
             if (message?.type !== LIGHT_SYNC_UPDATED_MESSAGE) return;
+            if (message.status === 'auto_pulled' && message.revision) {
+                notifyAutoPulled(message.deviceName, message.revision);
+            }
             void refreshLightSyncBanner();
         });
     }

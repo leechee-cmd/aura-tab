@@ -4659,59 +4659,64 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
 .toast-container {
     position: fixed;
     left: 50%;
-    bottom: calc(var(--space-10) + 90px);
+    top: 20px;
     transform: translateX(-50%);
     display: flex;
-    flex-direction: column-reverse;
-    align-items: stretch;
+    flex-direction: column;
+    align-items: center;
     gap: var(--space-2);
     z-index: var(--z-toast);
     pointer-events: none;
 
     width: max-content;
-    max-width: min(90vw, 360px);
+    max-width: min(92vw, 480px);
 }
 
 .toast {
     --toast-accent: var(--accent-primary);
-    /* Flat system/snackbar: solid panel + leading semantic stripe (no glass / full-card tint) */
-    --toast-base: rgba(20, 21, 26, 0.98);
-    --toast-leading-w: 3px;
+    /* iOS Dynamic Island / frosted dark glass capsule */
+    --toast-base: rgba(24, 24, 28, 0.74);
     position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    max-width: min(85vw, 360px);
-    min-height: 40px;
-    /* Optical balance: extra inline-end vs. leading stripe + icon (avoid text feeling hugged to the right) */
-    padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
+    max-width: min(90vw, 460px);
+    min-height: 38px;
+    padding: 6px 14px 6px 8px;
     box-sizing: border-box;
 
-    border-radius: var(--radius-lg);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-left: var(--toast-leading-w) solid var(--toast-accent);
+    border-radius: var(--radius-full);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     background: var(--toast-base);
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+    backdrop-filter: blur(28px) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(28px) saturate(var(--glass-saturate));
+    box-shadow:
+        0 12px 32px rgba(0, 0, 0, 0.28),
+        inset 0 1px 0 rgba(255, 255, 255, 0.14);
 
-    color: rgba(255, 255, 255, 0.92);
+    color: rgba(255, 255, 255, 0.94);
     font-size: var(--text-sm);
     font-weight: var(--font-medium);
     font-family: var(--font-system);
-    letter-spacing: 0.015em;
-    line-height: 1.45;
+    letter-spacing: 0.01em;
+    line-height: 1.4;
     font-variant-numeric: tabular-nums;
     text-align: start;
 
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(-12px) scale(0.95);
 
     transition:
-        opacity 200ms var(--ease-out-strong),
-        transform 240ms var(--ease-out-strong);
+        opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+        transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
 
     pointer-events: auto;
     cursor: default;
+}
+
+.toast:has(.toast-action) {
+    padding-right: 7px;
 }
 
 .toast-success {
@@ -4733,7 +4738,7 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
 .toast-content {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 8px;
     flex: 1;
     min-width: 0;
 }
@@ -4745,8 +4750,8 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
 
 .toast:not(.show) {
     transition:
-        opacity 160ms var(--ease-out-strong),
-        transform 200ms var(--ease-out-strong);
+        opacity 160ms cubic-bezier(0.22, 1, 0.36, 1),
+        transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .toast-icon {
@@ -4756,26 +4761,28 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
     width: 24px;
     height: 24px;
     flex-shrink: 0;
-    border-radius: 0;
+    border-radius: var(--radius-full);
     color: var(--toast-accent);
-    background: transparent;
+    background: color-mix(in srgb, var(--toast-accent) 20%, transparent);
 
-    animation: toast-icon-appear 180ms var(--ease-out-strong) forwards;
+    animation: toast-icon-appear 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes toast-icon-appear {
     0% {
         opacity: 0;
+        transform: scale(0.82);
     }
 
     100% {
         opacity: 1;
+        transform: scale(1);
     }
 }
 
 .toast-icon svg {
-    width: 18px;
-    height: 18px;
+    width: 15px;
+    height: 15px;
     flex-shrink: 0;
     color: inherit;
     stroke: currentColor;
@@ -4784,28 +4791,28 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
 .toast-text {
     flex: 1;
     min-width: 0;
-    padding: 2px 0;
+    padding: 1px 0;
     overflow-wrap: anywhere;
     word-break: break-word;
     text-wrap: pretty;
     white-space: normal;
-    color: rgba(255, 255, 255, 0.93);
+    color: rgba(255, 255, 255, 0.94);
 }
 
 .toast-action {
     flex-shrink: 0;
     align-self: center;
     margin-left: 0;
-    padding: 6px var(--space-2);
-    min-height: 32px;
-    border-radius: var(--radius-sm);
+    padding: 4px 12px;
+    min-height: 28px;
+    border-radius: var(--radius-full);
     border: none;
-    background: transparent;
-    color: var(--toast-accent);
+    background: rgba(255, 255, 255, 0.12);
+    color: rgba(255, 255, 255, 0.95);
     font: inherit;
     font-size: var(--text-xs);
     font-weight: var(--font-semibold);
-    letter-spacing: 0.02em;
+    letter-spacing: 0.01em;
     cursor: pointer;
     white-space: nowrap;
     transition:
@@ -4817,22 +4824,31 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
     transform: scale(var(--scale-press));
 }
 
-/* Stacked toasts: depth via opacity only (flat, no deck scale) */
+/* Stacked toasts: depth via opacity only */
 .toast-container .toast:nth-child(n+2) {
     opacity: 0.88;
 }
 
 .toast-container .toast:nth-child(n+3) {
-    opacity: 0.78;
+    opacity: 0.76;
 }
 
 .toast-action:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.2);
 }
 
 .toast-action:focus-visible {
     outline: 2px solid color-mix(in srgb, var(--toast-accent) 65%, transparent);
     outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .toast,
+    .toast-icon,
+    .toast-action {
+        transition: none;
+        animation: none;
+    }
 }
 
 
@@ -8400,7 +8416,8 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
     .light-sync-banner {
         left: var(--space-3);
         right: var(--space-3);
-        bottom: var(--space-3);
+        top: var(--space-3);
+        bottom: auto;
         transform: none;
         max-width: none;
         flex-wrap: wrap;
@@ -8444,97 +8461,97 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
     font-size: 11px;
     font-weight: 600;
     line-height: 1.5;
-    background: rgba(148, 163, 184, 0.22);
-    color: var(--text-secondary);
+    background: rgba(100, 116, 139, 0.16);
+    color: #334155;
     vertical-align: middle;
 }
 
-.light-sync-version-badge.is-latest {
-    background: rgba(37, 99, 235, 0.18);
-    color: var(--mac-accent-color, #3b82f6);
+[data-theme="dark"] .light-sync-version-badge {
+    background: rgba(148, 163, 184, 0.24);
+    color: #e2e8f0;
 }
 
+.light-sync-version-badge.is-latest {
+    background: rgba(37, 99, 235, 0.16);
+    color: #1d4ed8;
+}
+
+[data-theme="dark"] .light-sync-version-badge.is-latest {
+    background: rgba(59, 130, 246, 0.24);
+    color: #93c5fd;
+}
+
+/* Persistent sync conflict capsule aligned with the iOS dark frosted glass .toast system */
 .light-sync-banner {
+    --toast-accent: var(--accent-primary);
+    --toast-base: rgba(24, 24, 28, 0.74);
     position: fixed;
     left: 50%;
-    bottom: 24px;
+    top: 20px;
     transform: translateX(-50%);
-    z-index: 9500;
-    display: flex;
+    z-index: var(--z-toast, 9500);
+    display: inline-flex;
     align-items: center;
-    gap: 12px;
-    max-width: min(560px, calc(100vw - 32px));
-    padding: 10px 14px;
-    border-radius: 14px;
-    background: rgba(24, 24, 28, 0.86);
-    color: #f8fafc;
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
-    backdrop-filter: blur(18px) saturate(140%);
-    -webkit-backdrop-filter: blur(18px) saturate(140%);
-    font-size: 13px;
+    justify-content: space-between;
+    gap: var(--space-3);
+    max-width: min(92vw, 560px);
+    min-height: 40px;
+    padding: 6px 7px 6px 8px;
+    box-sizing: border-box;
+    border-radius: var(--radius-full);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: var(--toast-base);
+    backdrop-filter: blur(28px) saturate(var(--glass-saturate));
+    -webkit-backdrop-filter: blur(28px) saturate(var(--glass-saturate));
+    box-shadow:
+        0 12px 32px rgba(0, 0, 0, 0.28),
+        inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.94);
+    font-size: var(--text-sm);
+    font-weight: var(--font-medium);
+    font-family: var(--font-system);
+    letter-spacing: 0.01em;
     line-height: 1.4;
 }
 
-[data-theme="light"] .light-sync-banner {
-    background: rgba(255, 255, 255, 0.9);
-    color: #0f172a;
-    border-color: rgba(15, 23, 42, 0.12);
-    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
-}
-
 .light-sync-banner.is-conflict {
-    border-color: rgba(245, 158, 11, 0.55);
-}
-
-.light-sync-banner__text {
-    flex: 1 1 auto;
-    min-width: 0;
+    --toast-accent: var(--color-orange);
 }
 
 .light-sync-banner__actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-shrink: 0;
 }
 
-.light-sync-banner__btn {
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    background: transparent;
-    color: inherit;
-    border-radius: 8px;
-    padding: 5px 10px;
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-[data-theme="light"] .light-sync-banner__btn {
-    border-color: rgba(15, 23, 42, 0.16);
-}
-
-.light-sync-banner__btn:hover {
-    background: rgba(255, 255, 255, 0.12);
-}
-
-[data-theme="light"] .light-sync-banner__btn:hover {
-    background: rgba(15, 23, 42, 0.06);
-}
-
 .light-sync-banner__btn--primary {
-    border-color: transparent;
-    background: var(--mac-accent-color, #2563eb);
+    background: var(--toast-accent);
     color: #fff;
 }
 
 .light-sync-banner__btn--primary:hover {
-    background: var(--mac-accent-hover, #1d4ed8);
+    background: color-mix(in srgb, var(--toast-accent) 88%, #fff);
+}
+
+.light-sync-banner.is-conflict .light-sync-banner__btn--primary {
+    color: #14151a;
+}
+
+.light-sync-banner__btn--dismiss {
+    background: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.82);
+}
+
+.light-sync-banner__btn--dismiss:hover {
+    background: rgba(255, 255, 255, 0.18);
+    color: rgba(255, 255, 255, 0.96);
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .light-sync-banner__btn {
+    .light-sync-banner .toast-icon,
+    .light-sync-banner .toast-action {
+        animation: none;
         transition: none;
     }
 }

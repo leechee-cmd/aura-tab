@@ -364,7 +364,7 @@ function _bindWebDAVEvents(container) {
                 deviceName: container.querySelector('#lightSyncDeviceName')?.value || ''
             });
             if (enabledToggle.checked) {
-                const checkResult = await checkRemoteSync({ force: true });
+                const checkResult = await checkRemoteSync({ force: true, autoPull: false });
                 if (checkResult.status === 'remote_newer' || checkResult.status === 'conflict') {
                     toast(t('lightSyncRemoteDetected') || 'Remote backup found. Click Restore to apply.', { type: 'info' });
                 }
@@ -497,7 +497,7 @@ async function _handleWebDAVTestConnection(container) {
         }
 
         const { checkRemoteSync } = await import('../../platform/light-sync.js');
-        const checkResult = await checkRemoteSync({ force: true, requireEnabled: false });
+        const checkResult = await checkRemoteSync({ force: true, requireEnabled: false, autoPull: false });
         if (!container.isConnected) return;
 
         await _refreshLightSyncUI(container, { forceShowVersions: true });
@@ -698,7 +698,7 @@ async function _handleLightSyncCheckNow(container) {
     if (btn) btn.disabled = true;
     try {
         const { checkRemoteSync } = await import('../../platform/light-sync.js');
-        const result = await checkRemoteSync({ force: true, requireEnabled: false });
+        const result = await checkRemoteSync({ force: true, requireEnabled: false, autoPull: false });
         if (!container.isConnected) return;
         await _refreshLightSyncUI(container, { forceShowVersions: true });
 

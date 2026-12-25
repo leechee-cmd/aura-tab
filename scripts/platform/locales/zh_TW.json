@@ -398,10 +398,11 @@
     "lightSyncNoRemote": "遠端暫無同步設定",
     "lightSyncPushOverwriteConfirm": "遠端存在較新的同步設定，確定以本機覆蓋遠端嗎？原遠端版本會保存到回滾副本。",
     "lightSyncOverwriteRemote": "覆蓋遠端",
-    "lightSyncPushSuccess": "已推送到 WebDAV",
+    "lightSyncPushSuccess": "已備份到 WebDAV",
     "lightSyncHistoryRestoreConfirm": "確定要回滾到 {rev}（{device}）嗎？本機桌布圖片和圖示快取不會被覆蓋。",
     "lightSyncAutoToggle": "自動備份與同步",
     "lightSyncBackupNow": "立即備份",
     "lightSyncLatestBadge": "最新",
-    "lightSyncRollbackBadge": "回滾"
+    "lightSyncRollbackBadge": "回滾",
+    "lightSyncAutoPulled": "已從 {device} 自動同步（{rev}）"
 }

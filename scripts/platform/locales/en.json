@@ -398,10 +398,11 @@
     "lightSyncNoRemote": "No remote sync snapshot yet",
     "lightSyncPushOverwriteConfirm": "Remote has a newer sync snapshot. Overwrite remote with this device? The previous remote version will be saved in rollback snapshots.",
     "lightSyncOverwriteRemote": "Overwrite remote",
-    "lightSyncPushSuccess": "Synced to WebDAV",
+    "lightSyncPushSuccess": "Backed up to WebDAV",
     "lightSyncHistoryRestoreConfirm": "Rollback links and settings to {rev} ({device})? Local wallpaper images and icon cache will stay untouched.",
     "lightSyncAutoToggle": "Auto-backup & sync",
     "lightSyncBackupNow": "Back up now",
     "lightSyncLatestBadge": "Latest",
-    "lightSyncRollbackBadge": "Rollback"
+    "lightSyncRollbackBadge": "Rollback",
+    "lightSyncAutoPulled": "Auto-synced from {device} ({rev})"
 }

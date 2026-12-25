@@ -121,7 +121,7 @@ describe('Unified WebDAV connect and restore flow', () => {
 
         expect(mocks.testConnection).toHaveBeenCalledTimes(1);
         expect(mocks.ensureDir).toHaveBeenCalledTimes(1);
-        expect(mocks.checkRemoteSync).toHaveBeenCalledWith({ force: true, requireEnabled: false });
+        expect(mocks.checkRemoteSync).toHaveBeenCalledWith({ force: true, requireEnabled: false, autoPull: false });
         expect(section.style.display).toBe('');
         expect(container.querySelectorAll('.webdav-version-item')).toHaveLength(2);
         expect(container.querySelectorAll('.light-sync-version-badge')[0]?.textContent).toBe('lightSyncLatestBadge');

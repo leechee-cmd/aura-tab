@@ -398,10 +398,11 @@
     "lightSyncNoRemote": "远端暂无同步配置",
     "lightSyncPushOverwriteConfirm": "远端存在更新的同步配置，确定用本机覆盖远端吗？原远端版本会保存到回滚副本。",
     "lightSyncOverwriteRemote": "覆盖远端",
-    "lightSyncPushSuccess": "已推送到 WebDAV",
+    "lightSyncPushSuccess": "已备份到 WebDAV",
     "lightSyncHistoryRestoreConfirm": "确定要回滚到 {rev}（{device}）吗？本地壁纸图片和图标缓存不会被覆盖。",
     "lightSyncAutoToggle": "自动备份与同步",
     "lightSyncBackupNow": "立即备份",
     "lightSyncLatestBadge": "最新",
-    "lightSyncRollbackBadge": "回滚"
+    "lightSyncRollbackBadge": "回滚",
+    "lightSyncAutoPulled": "已从 {device} 自动同步（{rev}）"
 }
