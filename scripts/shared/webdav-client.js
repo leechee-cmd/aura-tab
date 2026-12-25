@@ -3,7 +3,7 @@ import { fetchWithRetry, fetchWithTimeout } from './net.js';
 
 export class WebDAVClient {
     constructor({ baseUrl, username, password, remoteDir = 'LycheeBackups' }) {
-        this.baseUrl = baseUrl.replace(/\/+$/, ''); // remove trailing slashes
+        this.baseUrl = this._normalizeBaseUrl(baseUrl);
         this.username = username;
         this.password = password;
         this.remoteDir = this._sanitizeRemoteDir(remoteDir);
@@ -24,7 +24,7 @@ export class WebDAVClient {
                 return { success: true };
             }
 
-            if (response.status === 401) {
+            if (response.status === 401 || response.status === 403) {
                 return { success: false, message: 'auth_failed' };
             }
 
@@ -44,7 +44,7 @@ export class WebDAVClient {
         let currentPath = '';
 
         for (const part of parts) {
-            currentPath += '/' + part;
+            currentPath += '/' + encodeURIComponent(part);
             const exists = await this._checkDirExists(currentPath);
             if (!exists) {
                 const created = await this._createDir(currentPath);
@@ -58,15 +58,19 @@ export class WebDAVClient {
         return true;
     }
 
-    async putFile(filename, blob, options = {}) {
+    async putFileWithStatus(filename, blob, options = {}) {
         try {
-            const url = this._buildUrl(`/${this.remoteDir}/${encodeURIComponent(filename)}`);
+            const url = this._buildUrl(`/${this._getEncodedRemoteDir()}/${encodeURIComponent(filename)}`);
+            const headers = {
+                ...this._buildHeaders(),
+                'Content-Type': blob.type || 'application/octet-stream'
+            };
+            if (options.ifMatch) {
+                headers['If-Match'] = options.ifMatch;
+            }
             const response = await fetchWithRetry(url, {
                 method: 'PUT',
-                headers: {
-                    ...this._buildHeaders(),
-                    'Content-Type': blob.type || 'application/octet-stream'
-                },
+                headers,
                 body: blob
             }, {
                 timeoutMs: options.timeoutMs ?? 1800000, // 30 min default: supports 2GB backup upload on slow network (~1MB/s)
@@ -74,16 +78,37 @@ export class WebDAVClient {
                 retryDelayMs: options.retryDelayMs ?? 1000
             });
 
-            return response.status === 201 || response.status === 204 || response.status === 200;
+            if (response.status === 201 || response.status === 204 || response.status === 200) {
+                return {
+                    ok: true,
+                    status: response.status,
+                    etag: response.headers?.get?.('etag') || response.headers?.get?.('ETag') || ''
+                };
+            }
+
+            if (response.status === 412) {
+                return { ok: false, status: 412, error: 'precondition_failed' };
+            }
+
+            return { ok: false, status: response.status };
         } catch (error) {
             console.error('[WebDAVClient] putFile error:', error);
-            return false;
+            return {
+                ok: false,
+                status: 0,
+                error: error?.name === 'AbortError' ? 'timeout' : 'network_error'
+            };
         }
+    }
+
+    async putFile(filename, blob, options = {}) {
+        const result = await this.putFileWithStatus(filename, blob, options);
+        return result.ok;
     }
 
     async getFileWithStatus(filename, options = {}) {
         try {
-            const url = this._buildUrl(`/${this.remoteDir}/${encodeURIComponent(filename)}`);
+            const url = this._buildUrl(`/${this._getEncodedRemoteDir()}/${encodeURIComponent(filename)}`);
             const response = await fetchWithRetry(url, {
                 method: 'GET',
                 headers: this._buildHeaders()
@@ -94,21 +119,23 @@ export class WebDAVClient {
             });
 
             if (response.status === 404) {
-                return { ok: false, status: 404, blob: null };
+                return { ok: false, status: 404, blob: null, etag: '' };
             }
 
             if (!response.ok) {
                 console.error(`[WebDAVClient] getFile failed: ${response.status}`);
-                return { ok: false, status: response.status, blob: null };
+                return { ok: false, status: response.status, blob: null, etag: '' };
             }
 
-            return { ok: true, status: response.status, blob: await response.blob() };
+            const etag = response.headers?.get?.('etag') || response.headers?.get?.('ETag') || '';
+            return { ok: true, status: response.status, blob: await response.blob(), etag };
         } catch (error) {
             console.error('[WebDAVClient] getFile error:', error);
             return {
                 ok: false,
                 status: 0,
                 blob: null,
+                etag: '',
                 error: error?.name === 'AbortError' ? 'timeout' : 'network_error'
             };
         }
@@ -121,7 +148,7 @@ export class WebDAVClient {
 
     async listFiles() {
         try {
-            const url = this._buildUrl(`/${this.remoteDir}/`);
+            const url = this._buildUrl(`/${this._getEncodedRemoteDir()}/`);
             const response = await fetchWithTimeout(url, {
                 method: 'PROPFIND',
                 headers: {
@@ -154,7 +181,7 @@ export class WebDAVClient {
 
     async deleteFile(filename, options = {}) {
         try {
-            const url = this._buildUrl(`/${this.remoteDir}/${encodeURIComponent(filename)}`);
+            const url = this._buildUrl(`/${this._getEncodedRemoteDir()}/${encodeURIComponent(filename)}`);
             const response = await fetchWithTimeout(url, {
                 method: 'DELETE',
                 headers: this._buildHeaders()
@@ -182,9 +209,38 @@ export class WebDAVClient {
         return `Basic ${base64}`;
     }
 
+    _normalizeBaseUrl(baseUrl) {
+        const raw = String(baseUrl || '').trim();
+        try {
+            const url = new URL(raw);
+            url.search = '';
+            url.hash = '';
+            return url.toString().replace(/\/+$/, '');
+        } catch {
+            return raw.replace(/[?#].*$/, '').replace(/\/+$/, '');
+        }
+    }
+
     _buildUrl(path) {
-        const normalizedPath = path.replace(/^\/+/, '/');
-        return this.baseUrl + normalizedPath;
+        const normalizedPath = String(path || '').replace(/^\/+/, '/');
+        try {
+            const base = new URL(this.baseUrl);
+            base.search = '';
+            base.hash = '';
+            const basePath = base.pathname.replace(/\/+$/, '');
+            base.pathname = basePath + normalizedPath;
+            return base.toString();
+        } catch {
+            return this.baseUrl + normalizedPath;
+        }
+    }
+
+    _getEncodedRemoteDir() {
+        return this.remoteDir
+            .split('/')
+            .filter(Boolean)
+            .map((seg) => encodeURIComponent(seg))
+            .join('/');
     }
 
     _sanitizeRemoteDir(dir) {
@@ -192,17 +248,16 @@ export class WebDAVClient {
             return 'LycheeBackups';
         }
 
-        let sanitized = dir
-            .replace(/\.\./g, '')      // remove ..
-            .replace(/^\/+|\/+$/g, '') // remove leading and trailing slashes
-            .replace(/[<>:"|?*]/g, '') // remove illegal characters
-            .trim();
+        const segments = dir
+            .split('/')
+            .map((seg) => seg.replace(/\\/g, '').replace(/[<>:"|?*]/g, '').trim())
+            .filter((seg) => seg && seg !== '.' && seg !== '..');
 
-        if (!sanitized) {
+        if (segments.length === 0) {
             return 'LycheeBackups';
         }
 
-        return sanitized;
+        return segments.join('/');
     }
 
     async _checkDirExists(path) {

@@ -87,7 +87,11 @@ function renderBanner(pending) {
     dismissBtn.className = 'toast-action light-sync-banner__btn--dismiss';
     dismissBtn.textContent = t('lightSyncDismissAction') || 'Ignore';
     dismissBtn.addEventListener('click', () => {
-        void dismissRemoteSync(pending.revision).then(() => removeBanner());
+        void dismissRemoteSync(pending.revision)
+            .then(() => removeBanner())
+            .catch((error) => {
+                console.warn('[LightSyncUI] dismiss failed:', error);
+            });
     });
 
     actions.append(restoreBtn, dismissBtn);

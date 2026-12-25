@@ -208,4 +208,86 @@ describe('Unified WebDAV connect and restore flow', () => {
         expect(scroll).not.toHaveBeenCalled();
         expect(mocks.toast).not.toHaveBeenCalledWith('webdavConnectionSuccess', { type: 'success' });
     });
+
+    it('M1: does not leak raw internal error keys when translation is missing', async () => {
+        mocks.t.mockImplementation((key) => {
+            if (key === 'webdavConnectionFailed') return 'Connection failed';
+            return key;
+        });
+        mocks.testConnection.mockResolvedValueOnce({ success: false, message: 'http_503' });
+
+        const container = await renderData({});
+        fillWebDavForm(container);
+        container.querySelector('#webdavTestConnection').click();
+        await flushAsync();
+
+        expect(mocks.toast).toHaveBeenCalledWith('Connection failed (HTTP 503)', { type: 'error' });
+    });
+
+    it('C1: resets lightSyncState anchors when saving a different WebDAV target', async () => {
+        setStorageData({
+            webdavConfig: {
+                baseUrl: 'https://old.example.com',
+                remoteDir: 'LycheeBackups',
+                username: 'user',
+                password: 'pw'
+            },
+            lightSyncState: {
+                enabled: true,
+                deviceId: 'dev_1',
+                deviceName: 'Office PC',
+                baseRevision: 5,
+                lastPushedHash: 'sha256:abc',
+                dismissedRevision: 4,
+                pendingRemote: { revision: 6 },
+                remoteHead: { revision: 5 },
+                history: [{ revision: 4 }]
+            }
+        }, 'local');
+
+        const container = await renderData({});
+        fillWebDavForm(container, { url: 'https://new.example.com/' });
+        container.querySelector('#webdavServerUrl').dispatchEvent(new Event('change'));
+        await flushAsync();
+
+        const stored = await chrome.storage.local.get('lightSyncState');
+        expect(stored.lightSyncState.baseRevision).toBe(0);
+        expect(stored.lightSyncState.lastPushedHash).toBe('');
+        expect(stored.lightSyncState.dismissedRevision).toBe(0);
+        expect(stored.lightSyncState.pendingRemote).toBeNull();
+        expect(stored.lightSyncState.remoteHead).toBeNull();
+        expect(stored.lightSyncState.history).toEqual([]);
+        expect(stored.lightSyncState.enabled).toBe(true);
+    });
+
+    it('M4: prevents re-entrant clicks on cloud restore buttons and disables controls while restoring', async () => {
+        let resolveRestore;
+        mocks.confirmDialog.mockResolvedValue(true);
+        mocks.restoreLightSync.mockImplementationOnce(() => new Promise((resolve) => {
+            resolveRestore = resolve;
+        }));
+
+        const container = await renderData({});
+        fillWebDavForm(container);
+        container.querySelector('#lightSyncVersionsSection').scrollIntoView = vi.fn();
+
+        container.querySelector('#webdavTestConnection').click();
+        await flushAsync();
+
+        const buttons = container.querySelectorAll('.webdav-restore-btn');
+        buttons[0].click();
+        await flushAsync();
+        buttons[1].click();
+        await flushAsync();
+
+        expect(mocks.restoreLightSync).toHaveBeenCalledTimes(1);
+        expect(buttons[0].disabled).toBe(true);
+        expect(buttons[1].disabled).toBe(true);
+
+        resolveRestore({ success: false, error: 'network_error' });
+        await flushAsync();
+
+        expect(buttons[0].disabled).toBe(false);
+        expect(buttons[1].disabled).toBe(false);
+    });
 });

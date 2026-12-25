@@ -124,7 +124,15 @@ export class BackupManager {
                     localData.webdavConfig = currentLocalDeviceState.webdavConfig;
                 }
                 if (currentLocalDeviceState.lightSyncState) {
-                    localData.lightSyncState = currentLocalDeviceState.lightSyncState;
+                    localData.lightSyncState = {
+                        ...currentLocalDeviceState.lightSyncState,
+                        baseRevision: 0,
+                        lastPushedHash: '',
+                        dismissedRevision: 0,
+                        pendingRemote: null,
+                        lastAction: 'pulled',
+                        lastSyncedAt: Date.now()
+                    };
                 }
                 await this._smartRestoreStorage('sync', syncData);
                 await this._smartRestoreStorage('local', localData, ['webdavConfig', 'lightSyncState']);

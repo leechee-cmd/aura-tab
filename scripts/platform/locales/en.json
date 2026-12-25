@@ -404,5 +404,18 @@
     "lightSyncBackupNow": "Back up now",
     "lightSyncLatestBadge": "Latest",
     "lightSyncRollbackBadge": "Rollback",
-    "lightSyncAutoPulled": "Auto-synced from {device} ({rev})"
+    "lightSyncAutoPulled": "Auto-synced from {device} ({rev})",
+    "webdav_not_configured": "WebDAV is not configured",
+    "webdav_upload_failed": "Failed to upload sync snapshot",
+    "webdav_history_backup_failed": "Failed to archive previous rollback snapshot",
+    "webdav_dir_create_failed": "Failed to create remote directory",
+    "webdav_invalid_json": "Remote sync file is not valid JSON",
+    "webdav_wrong_schema": "Remote file format does not match",
+    "webdav_version_too_new": "Remote sync format is newer than this extension",
+    "webdav_precondition_failed": "Remote file was modified by another device, please refresh",
+    "webdav_insufficient_storage": "Insufficient WebDAV storage space",
+    "webdav_invalid_snapshot": "Remote sync snapshot is invalid",
+    "webdav_invalid_revision": "Remote sync revision is invalid",
+    "webdav_invalid_data": "Remote sync data is invalid",
+    "webdav_invalid_filename": "Invalid sync filename"
 }

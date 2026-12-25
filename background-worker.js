@@ -4,6 +4,7 @@ import {
     LIGHT_SYNC_ALARM_CHECK,
     LIGHT_SYNC_ALARM_PUSH,
     LIGHT_SYNC_STATE_KEY,
+    VOLATILE_SYNC_KEYS,
     checkRemoteSync,
     getLightSyncState,
     pushLightSync
@@ -402,9 +403,12 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 
     if (areaName !== 'sync') return;
 
-    scheduleLightSyncPush().catch(error => {
-        console.error('[SW] Light sync push schedule error:', error);
-    });
+    const changedKeys = Object.keys(changes || {});
+    if (changedKeys.some((key) => !VOLATILE_SYNC_KEYS.has(key))) {
+        scheduleLightSyncPush().catch(error => {
+            console.error('[SW] Light sync push schedule error:', error);
+        });
+    }
 
     if (!changes.backgroundSettings) return;
 

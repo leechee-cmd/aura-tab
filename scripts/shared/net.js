@@ -42,17 +42,21 @@ export async function fetchWithRetry(
     { timeoutMs = 8000, retryCount = 2, retryDelayMs = 400, shouldRetry = (res) => res.status >= 500 } = {}
 ) {
     let lastError = null;
+    let lastResponse = null;
     for (let attempt = 0; attempt <= retryCount; attempt++) {
         try {
             const res = await fetchWithTimeout(url, options, timeoutMs);
             if (!shouldRetry(res)) return res;
+            lastResponse = res;
             lastError = new Error(`HTTP ${res.status}`);
         } catch (err) {
+            lastResponse = null;
             lastError = err;
         }
         if (attempt < retryCount) {
             await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
         }
     }
+    if (lastResponse) return lastResponse;
     throw lastError || new Error('Network request failed');
 }

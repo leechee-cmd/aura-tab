@@ -404,5 +404,18 @@
     "lightSyncBackupNow": "立即備份",
     "lightSyncLatestBadge": "最新",
     "lightSyncRollbackBadge": "回滾",
-    "lightSyncAutoPulled": "已從 {device} 自動同步（{rev}）"
+    "lightSyncAutoPulled": "已從 {device} 自動同步（{rev}）",
+    "webdav_not_configured": "尚未設定 WebDAV",
+    "webdav_upload_failed": "上傳同步快照失敗",
+    "webdav_history_backup_failed": "封存舊回滾副本失敗",
+    "webdav_dir_create_failed": "建立遠端目錄失敗",
+    "webdav_invalid_json": "遠端同步檔案不是有效的 JSON",
+    "webdav_wrong_schema": "遠端檔案格式不相符",
+    "webdav_version_too_new": "遠端同步格式版本過新，請更新擴充功能",
+    "webdav_precondition_failed": "遠端檔案已被其他裝置修改，請重新整理後重試",
+    "webdav_insufficient_storage": "WebDAV 儲存空間不足",
+    "webdav_invalid_snapshot": "遠端同步快照無效",
+    "webdav_invalid_revision": "遠端同步版本號無效",
+    "webdav_invalid_data": "遠端同步資料無效",
+    "webdav_invalid_filename": "同步檔案名稱無效"
 }

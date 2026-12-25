@@ -14,7 +14,8 @@ export const LIGHT_SYNC_ALARM_CHECK = 'lightSyncCheck';
 export const LIGHT_SYNC_ALARM_PUSH = 'lightSyncPush';
 export const LIGHT_SYNC_UPDATED_MESSAGE = 'lightSyncUpdated';
 
-const VOLATILE_SYNC_KEYS = new Set(['quicklinksRevision']);
+export const VOLATILE_SYNC_KEYS = new Set(['quicklinksRevision']);
+const DANGEROUS_SYNC_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const SAFE_SYNC_FILENAME_RE = /^lychee-sync(?:-r\d+)?\.json$/;
 
 let _syncQueue = Promise.resolve();
@@ -79,12 +80,55 @@ export function createDefaultLightSyncState() {
         enabled: false,
         deviceId: '',
         deviceName: '',
+        targetKey: '',
         baseRevision: 0,
         lastPushedHash: '',
         lastCheckedAt: 0,
         lastSyncedAt: 0,
         lastError: '',
         lastAction: '',
+        dismissedRevision: 0,
+        pendingRemote: null,
+        remoteHead: null,
+        history: []
+    };
+}
+
+function normalizeTargetBaseUrl(baseUrl) {
+    const raw = String(baseUrl || '').trim();
+    if (!raw) return '';
+    try {
+        const url = new URL(raw);
+        url.search = '';
+        url.hash = '';
+        return url.toString().replace(/\/+$/, '');
+    } catch {
+        return raw.replace(/[?#].*$/, '').replace(/\/+$/, '');
+    }
+}
+
+function sanitizeTargetRemoteDir(dir) {
+    if (!dir || typeof dir !== 'string') return 'LycheeBackups';
+    const segments = dir
+        .split('/')
+        .map((seg) => seg.replace(/\\/g, '').replace(/[<>:"|?*]/g, '').trim())
+        .filter((seg) => seg && seg !== '.' && seg !== '..');
+    return segments.length > 0 ? segments.join('/') : 'LycheeBackups';
+}
+
+export function buildWebDAVTargetKey(config) {
+    if (!config || typeof config !== 'object') return '';
+    const baseUrl = normalizeTargetBaseUrl(config.baseUrl);
+    if (!baseUrl) return '';
+    return `${baseUrl}|${sanitizeTargetRemoteDir(config.remoteDir)}`;
+}
+
+function resetSyncAnchors(state, targetKey = state.targetKey) {
+    return {
+        ...state,
+        targetKey,
+        baseRevision: 0,
+        lastPushedHash: '',
         dismissedRevision: 0,
         pendingRemote: null,
         remoteHead: null,
@@ -171,7 +215,7 @@ export function stripVolatileSyncData(data) {
     if (!isPlainObject(data)) return {};
     const cleaned = {};
     for (const key of Object.keys(data)) {
-        if (VOLATILE_SYNC_KEYS.has(key)) continue;
+        if (VOLATILE_SYNC_KEYS.has(key) || DANGEROUS_SYNC_KEYS.has(key)) continue;
         if (typeof data[key] === 'undefined') continue;
         cleaned[key] = data[key];
     }
@@ -210,7 +254,10 @@ export function validateSyncSnapshot(raw) {
         return { valid: false, error: 'wrong_schema' };
     }
     const version = Number(raw.schemaVersion);
-    if (!Number.isFinite(version) || version > LIGHT_SYNC_SCHEMA_VERSION) {
+    if (!Number.isFinite(version) || version < 1) {
+        return { valid: false, error: 'invalid_snapshot' };
+    }
+    if (version > LIGHT_SYNC_SCHEMA_VERSION) {
         return { valid: false, error: 'version_too_new' };
     }
     const revision = Number(raw.revision);
@@ -243,6 +290,7 @@ function normalizeState(raw) {
         enabled: Boolean(raw.enabled),
         deviceId: typeof raw.deviceId === 'string' ? raw.deviceId : '',
         deviceName: typeof raw.deviceName === 'string' ? raw.deviceName : '',
+        targetKey: typeof raw.targetKey === 'string' ? raw.targetKey : '',
         baseRevision: Number.isFinite(raw.baseRevision) && raw.baseRevision >= 0 ? Math.floor(raw.baseRevision) : 0,
         lastPushedHash: typeof raw.lastPushedHash === 'string' ? raw.lastPushedHash : '',
         lastCheckedAt: Number.isFinite(raw.lastCheckedAt) && raw.lastCheckedAt >= 0 ? raw.lastCheckedAt : 0,
@@ -316,9 +364,24 @@ async function getWebDAVClient() {
     const result = await chrome.storage.local.get({ [WEBDAV_CONFIG_KEY]: null });
     const config = result[WEBDAV_CONFIG_KEY];
     if (!isValidWebDAVConfig(config)) {
-        return { client: null, error: 'webdav_not_configured' };
+        return { client: null, error: 'webdav_not_configured', targetKey: '' };
     }
-    return { client: new WebDAVClient(config), error: null };
+    return {
+        client: new WebDAVClient(config),
+        error: null,
+        targetKey: buildWebDAVTargetKey(config)
+    };
+}
+
+async function reconcileTargetKey(state, targetKey) {
+    if (!targetKey) return state;
+    if (state.targetKey && state.targetKey !== targetKey) {
+        return saveLightSyncState(resetSyncAnchors(state, targetKey));
+    }
+    if (!state.targetKey) {
+        return saveLightSyncState({ ...state, targetKey });
+    }
+    return state;
 }
 
 function getRequestOptions() {
@@ -332,7 +395,11 @@ function getRequestOptions() {
 function mapHttpError(status, fallback) {
     if (status === 401 || status === 403) return 'auth_failed';
     if (status === 404) return 'not_found';
+    if (status === 412) return 'precondition_failed';
+    if (status === 507) return 'insufficient_storage';
     if (fallback === 'timeout') return 'timeout';
+    if (fallback === 'network_error') return 'network_error';
+    if (fallback === 'precondition_failed') return 'precondition_failed';
     if (status >= 500) return `http_${status}`;
     if (status === 0) return 'network_error';
     return `http_${status}`;
@@ -356,7 +423,7 @@ async function fetchRemoteSnapshot(client, filename = LIGHT_SYNC_LATEST_FILE) {
         if (!validation.valid) {
             return { status: 'error', error: validation.error };
         }
-        return { status: 'ok', snapshot: validation.snapshot, rawText };
+        return { status: 'ok', snapshot: validation.snapshot, rawText, etag: response.etag || '' };
     } catch {
         return { status: 'error', error: 'invalid_json' };
     }
@@ -401,13 +468,60 @@ async function smartRestoreSyncArea(newData) {
         ...cleaned,
         quicklinksRevision: `sync_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
     };
-    await setStorageInChunks('sync', nextData);
-    const nextKeys = new Set(Object.keys(nextData));
-    const keysToRemove = currentKeys.filter((key) => !nextKeys.has(key));
-    if (keysToRemove.length > 0) {
-        await chrome.storage.sync.remove(keysToRemove);
+    try {
+        await setStorageInChunks('sync', nextData);
+        const nextKeys = new Set(Object.keys(nextData));
+        const keysToRemove = currentKeys.filter((key) => !nextKeys.has(key));
+        if (keysToRemove.length > 0) {
+            await chrome.storage.sync.remove(keysToRemove);
+        }
+        return cleaned;
+    } catch (error) {
+        try {
+            const writtenKeys = Object.keys((await chrome.storage.sync.get(null)) || {});
+            const originalKeys = new Set(currentKeys);
+            const extraKeys = writtenKeys.filter((key) => !originalKeys.has(key));
+            if (currentKeys.length > 0) {
+                await setStorageInChunks('sync', currentData);
+            }
+            if (extraKeys.length > 0) {
+                await chrome.storage.sync.remove(extraKeys);
+            }
+        } catch (rollbackError) {
+            console.error('[LightSync] rollback failed:', rollbackError);
+        }
+        throw error;
     }
-    return cleaned;
+}
+
+async function restoreWithLoopGuard(state, targetData, buildFinalFields, now) {
+    const prevState = { ...state };
+    await saveLightSyncState({
+        ...state,
+        lastAction: 'pulled',
+        lastSyncedAt: now
+    });
+    try {
+        const restoredData = await smartRestoreSyncArea(targetData);
+        const restoredHash = await computeSyncContentHash(restoredData);
+        const nextState = await saveLightSyncState({
+            ...state,
+            ...buildFinalFields(restoredHash),
+            lastCheckedAt: now,
+            lastSyncedAt: Date.now(),
+            lastError: '',
+            lastAction: 'pulled',
+            dismissedRevision: 0,
+            pendingRemote: null
+        });
+        try {
+            await chrome.alarms?.clear?.(LIGHT_SYNC_ALARM_PUSH);
+        } catch { /* ignore if alarms API unavailable */ }
+        return nextState;
+    } catch (error) {
+        await saveLightSyncState(prevState).catch(() => {});
+        throw error;
+    }
 }
 
 export async function checkRemoteSync({ force = false, requireEnabled = true, autoPull = true } = {}) {
@@ -421,11 +535,12 @@ export async function checkRemoteSync({ force = false, requireEnabled = true, au
             return { status: 'cooldown', state };
         }
 
-        const { client, error: configError } = await getWebDAVClient();
+        const { client, error: configError, targetKey } = await getWebDAVClient();
         if (!client) {
             state = await saveLightSyncState({ ...state, lastCheckedAt: now, lastError: configError });
             return { status: 'error', error: configError, state };
         }
+        state = await reconcileTargetKey(state, targetKey);
 
         const remote = await fetchRemoteSnapshot(client, LIGHT_SYNC_LATEST_FILE);
         if (remote.status === 'error') {
@@ -450,7 +565,7 @@ export async function checkRemoteSync({ force = false, requireEnabled = true, au
         const remoteHead = buildRemoteHeadEntry(remoteSnap, remote.rawText?.length || 0);
         const localData = await chrome.storage.sync.get(null);
         const localHash = await computeSyncContentHash(localData);
-        const remoteHash = remoteSnap.contentHash || await computeSyncContentHash(remoteSnap.data);
+        const remoteHash = await computeSyncContentHash(remoteSnap.data);
 
         if (remoteHash === localHash) {
             state = await saveLightSyncState({
@@ -478,21 +593,17 @@ export async function checkRemoteSync({ force = false, requireEnabled = true, au
             );
 
             if (canSilentAutoPull) {
-                const restoredData = await smartRestoreSyncArea(remoteSnap.data);
-                const restoredHash = await computeSyncContentHash(restoredData);
-                state = await saveLightSyncState({
-                    ...state,
-                    baseRevision: remoteSnap.revision,
-                    lastPushedHash: restoredHash,
-                    lastCheckedAt: now,
-                    lastSyncedAt: now,
-                    lastError: '',
-                    lastAction: 'pulled',
-                    dismissedRevision: 0,
-                    pendingRemote: null,
-                    remoteHead,
-                    history: remoteSnap.history
-                });
+                state = await restoreWithLoopGuard(
+                    state,
+                    remoteSnap.data,
+                    (restoredHash) => ({
+                        baseRevision: remoteSnap.revision,
+                        lastPushedHash: restoredHash,
+                        remoteHead,
+                        history: remoteSnap.history
+                    }),
+                    now
+                );
                 await notifyPagesOfSyncUpdate({
                     status: 'auto_pulled',
                     deviceName: remoteSnap.deviceName,
@@ -518,6 +629,23 @@ export async function checkRemoteSync({ force = false, requireEnabled = true, au
             return { status: reason, suppressed, state, snapshot: remoteSnap };
         }
 
+        if (remoteSnap.revision === state.baseRevision && remoteSnap.deviceId !== state.deviceId) {
+            const suppressed = !force && state.dismissedRevision === remoteSnap.revision;
+            state = await saveLightSyncState({
+                ...state,
+                lastCheckedAt: now,
+                lastError: '',
+                lastAction: 'conflict',
+                pendingRemote: suppressed ? null : buildPendingRemote({ ...remoteSnap, contentHash: remoteHash }, 'conflict'),
+                remoteHead,
+                history: remoteSnap.history
+            });
+            if (!suppressed) {
+                await notifyPagesOfSyncUpdate({ status: 'conflict', pendingRemote: state.pendingRemote });
+            }
+            return { status: 'conflict', suppressed, state, snapshot: remoteSnap };
+        }
+
         state = await saveLightSyncState({
             ...state,
             lastCheckedAt: now,
@@ -537,11 +665,12 @@ export async function pushLightSync({ forceOverwrite = false, requireEnabled = t
             return { status: 'disabled', state };
         }
 
-        const { client, error: configError } = await getWebDAVClient();
+        const { client, error: configError, targetKey } = await getWebDAVClient();
         if (!client) {
             state = await saveLightSyncState({ ...state, lastCheckedAt: now, lastError: configError });
             return { status: 'error', error: configError, state };
         }
+        state = await reconcileTargetKey(state, targetKey);
 
         const localData = stripVolatileSyncData(await chrome.storage.sync.get(null));
         const localHash = await computeSyncContentHash(localData);
@@ -555,11 +684,13 @@ export async function pushLightSync({ forceOverwrite = false, requireEnabled = t
         let nextRevision = 1;
         let nextHistory = [];
         let evictedHistory = [];
+        let remoteEtag = '';
 
         if (remote.status === 'ok') {
             const remoteSnap = remote.snapshot;
             const remoteHead = buildRemoteHeadEntry(remoteSnap, remote.rawText?.length || 0);
-            const remoteHash = remoteSnap.contentHash || await computeSyncContentHash(remoteSnap.data);
+            const remoteHash = await computeSyncContentHash(remoteSnap.data);
+            remoteEtag = remote.etag || '';
 
             if (!forceOverwrite && remoteHash === localHash) {
                 state = await saveLightSyncState({
@@ -605,14 +736,26 @@ export async function pushLightSync({ forceOverwrite = false, requireEnabled = t
                 await notifyPagesOfSyncUpdate({ status: 'conflict', pendingRemote });
                 return { status: 'conflict', state, snapshot: remoteSnap };
             }
+        }
 
+        const dirOk = await client.ensureDir();
+        if (!dirOk) {
+            state = await saveLightSyncState({ ...state, lastCheckedAt: now, lastError: 'dir_create_failed' });
+            return { status: 'error', error: 'dir_create_failed', state };
+        }
+
+        if (remote.status === 'ok') {
+            const remoteSnap = remote.snapshot;
             // Archive previous snapshot before overwriting latest so rollback copies are never lost on mid-push failure.
             const prevFilename = getHistoryFilename(remoteSnap.revision);
             const prevBlob = new Blob([remote.rawText], { type: 'application/json' });
-            const archiveOk = await client.putFile(prevFilename, prevBlob, getRequestOptions());
-            if (!archiveOk) {
-                state = await saveLightSyncState({ ...state, lastCheckedAt: now, lastError: 'history_backup_failed' });
-                return { status: 'error', error: 'history_backup_failed', state };
+            const archiveRes = await client.putFileWithStatus(prevFilename, prevBlob, getRequestOptions());
+            if (!archiveRes.ok) {
+                const archiveError = (archiveRes.status || archiveRes.error)
+                    ? mapHttpError(archiveRes.status, archiveRes.error)
+                    : 'history_backup_failed';
+                state = await saveLightSyncState({ ...state, lastCheckedAt: now, lastError: archiveError });
+                return { status: 'error', error: archiveError, state };
             }
 
             const prevEntry = {
@@ -626,15 +769,6 @@ export async function pushLightSync({ forceOverwrite = false, requireEnabled = t
             nextHistory = combined.slice(0, LIGHT_SYNC_MAX_HISTORY);
             evictedHistory = combined.slice(LIGHT_SYNC_MAX_HISTORY);
             nextRevision = Math.max(remoteSnap.revision, state.baseRevision) + 1;
-        } else if (!forceOverwrite && state.lastPushedHash && localHash === state.lastPushedHash) {
-            state = await saveLightSyncState({ ...state, lastCheckedAt: now, lastError: '', lastAction: 'up_to_date' });
-            return { status: 'up_to_date', state };
-        }
-
-        const dirOk = await client.ensureDir();
-        if (!dirOk) {
-            state = await saveLightSyncState({ ...state, lastCheckedAt: now, lastError: 'dir_create_failed' });
-            return { status: 'error', error: 'dir_create_failed', state };
         }
 
         const snapshot = {
@@ -649,10 +783,41 @@ export async function pushLightSync({ forceOverwrite = false, requireEnabled = t
             data: localData
         };
         const blob = new Blob([JSON.stringify(snapshot)], { type: 'application/json' });
-        const uploadOk = await client.putFile(LIGHT_SYNC_LATEST_FILE, blob, getRequestOptions());
-        if (!uploadOk) {
-            state = await saveLightSyncState({ ...state, lastCheckedAt: now, lastError: 'upload_failed' });
-            return { status: 'error', error: 'upload_failed', state };
+        const uploadOptions = {
+            ...getRequestOptions(),
+            ...(remoteEtag ? { ifMatch: remoteEtag } : {})
+        };
+        const uploadRes = await client.putFileWithStatus(LIGHT_SYNC_LATEST_FILE, blob, uploadOptions);
+        if (!uploadRes.ok) {
+            if (uploadRes.status === 412) {
+                const latest = await fetchRemoteSnapshot(client, LIGHT_SYNC_LATEST_FILE);
+                const pendingRemote = latest.status === 'ok'
+                    ? buildPendingRemote({
+                        ...latest.snapshot,
+                        contentHash: await computeSyncContentHash(latest.snapshot.data)
+                    }, 'conflict')
+                    : state.pendingRemote;
+                state = await saveLightSyncState({
+                    ...state,
+                    lastCheckedAt: now,
+                    lastError: '',
+                    lastAction: 'conflict',
+                    pendingRemote,
+                    ...(latest.status === 'ok'
+                        ? {
+                            remoteHead: buildRemoteHeadEntry(latest.snapshot, latest.rawText?.length || 0),
+                            history: latest.snapshot.history
+                        }
+                        : {})
+                });
+                await notifyPagesOfSyncUpdate({ status: 'conflict', pendingRemote });
+                return { status: 'conflict', state, ...(latest.status === 'ok' ? { snapshot: latest.snapshot } : {}) };
+            }
+            const uploadError = (uploadRes.status || uploadRes.error)
+                ? mapHttpError(uploadRes.status, uploadRes.error)
+                : 'upload_failed';
+            state = await saveLightSyncState({ ...state, lastCheckedAt: now, lastError: uploadError });
+            return { status: 'error', error: uploadError, state };
         }
 
         // Best-effort pruning of history files beyond MAX_HISTORY.
@@ -689,11 +854,12 @@ export async function restoreLightSync(filename = LIGHT_SYNC_LATEST_FILE) {
             return { success: false, error: 'invalid_filename', state };
         }
 
-        const { client, error: configError } = await getWebDAVClient();
+        const { client, error: configError, targetKey } = await getWebDAVClient();
         if (!client) {
             state = await saveLightSyncState({ ...state, lastError: configError });
             return { success: false, error: configError, state };
         }
+        state = await reconcileTargetKey(state, targetKey);
 
         const target = await fetchRemoteSnapshot(client, filename);
         if (target.status !== 'ok') {
@@ -715,22 +881,17 @@ export async function restoreLightSync(filename = LIGHT_SYNC_LATEST_FILE) {
             }
         }
 
-        const restoredData = await smartRestoreSyncArea(target.snapshot.data);
-        const restoredHash = await computeSyncContentHash(restoredData);
-
-        state = await saveLightSyncState({
-            ...state,
-            baseRevision: headRevision,
-            lastPushedHash: filename === LIGHT_SYNC_LATEST_FILE ? restoredHash : '',
-            lastCheckedAt: now,
-            lastSyncedAt: now,
-            lastError: '',
-            lastAction: 'pulled',
-            dismissedRevision: 0,
-            pendingRemote: null,
-            remoteHead,
-            history
-        });
+        state = await restoreWithLoopGuard(
+            state,
+            target.snapshot.data,
+            (restoredHash) => ({
+                baseRevision: headRevision,
+                lastPushedHash: filename === LIGHT_SYNC_LATEST_FILE ? restoredHash : '',
+                remoteHead,
+                history
+            }),
+            now
+        );
         await notifyPagesOfSyncUpdate({ status: 'pulled', state });
         return { success: true, state, snapshot: target.snapshot };
     });

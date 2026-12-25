@@ -5,8 +5,11 @@ let _linkManagerInstance = null;
 let _backupProtectionCount = 0;
 let _backupProtectionOverlay = null;
 let _backupProtectionBeforeUnload = null;
+let _lightSyncStateListener = null;
+let _lightSyncRestoreInProgress = false;
 
 const WEBDAV_CONFIG_KEY = 'webdavConfig';
+const LIGHT_SYNC_STATE_KEY = 'lightSyncState';
 
 export function registerQuicklinksContent(window) {
     window.registerContentRenderer('quicklinks', async (container, context = {}) => {
@@ -310,9 +313,30 @@ async function _handleImportData(e) {
     }
 }
 
+function _cleanupLightSyncListener() {
+    if (_lightSyncStateListener && chrome?.storage?.onChanged?.removeListener) {
+        chrome.storage.onChanged.removeListener(_lightSyncStateListener);
+    }
+    _lightSyncStateListener = null;
+}
+
 function _bindWebDAVEvents(container) {
     void _loadWebDAVConfig(container);
     void _refreshLightSyncUI(container);
+
+    _cleanupLightSyncListener();
+    if (chrome?.storage?.onChanged?.addListener) {
+        const listener = (changes, areaName) => {
+            if (areaName !== 'local' || !changes[LIGHT_SYNC_STATE_KEY]) return;
+            if (!container.isConnected) {
+                _cleanupLightSyncListener();
+                return;
+            }
+            void _refreshLightSyncUI(container);
+        };
+        _lightSyncStateListener = listener;
+        chrome.storage.onChanged.addListener(listener);
+    }
 
     const testBtn = container.querySelector('#webdavTestConnection');
     if (testBtn) {
@@ -417,10 +441,73 @@ async function _loadWebDAVConfig(container) {
     }
 }
 
+function _getWebDAVTargetKey(config) {
+    if (!config || typeof config !== 'object') return '';
+    const rawUrl = String(config.baseUrl || '').trim();
+    if (!rawUrl) return '';
+    let baseUrl;
+    try {
+        const url = new URL(rawUrl);
+        url.search = '';
+        url.hash = '';
+        baseUrl = url.toString().replace(/\/+$/, '');
+    } catch {
+        baseUrl = rawUrl.replace(/[?#].*$/, '').replace(/\/+$/, '');
+    }
+    const dir = typeof config.remoteDir === 'string' ? config.remoteDir : '';
+    const segments = dir
+        .split('/')
+        .map((seg) => seg.replace(/\\/g, '').replace(/[<>:"|?*]/g, '').trim())
+        .filter((seg) => seg && seg !== '.' && seg !== '..');
+    const remoteDir = segments.length > 0 ? segments.join('/') : 'LycheeBackups';
+    return `${baseUrl}|${remoteDir}`;
+}
+
+function _translateWebdavError(code, fallbackKey = 'webdavConnectionFailed', fallbackText = 'Operation failed') {
+    if (code && typeof code === 'string') {
+        const key = code.startsWith('webdav_') ? code : `webdav_${code}`;
+        const translated = t(key);
+        if (translated && translated !== key) {
+            return translated;
+        }
+    }
+    const fallback = t(fallbackKey);
+    const baseMessage = (fallback && fallback !== fallbackKey) ? fallback : fallbackText;
+    if (typeof code === 'string' && /^http_\d{3}$/.test(code)) {
+        return `${baseMessage} (HTTP ${code.slice(5)})`;
+    }
+    return baseMessage;
+}
+
 async function _saveWebDAVConfig(container) {
     try {
         const config = _getWebDAVConfigFromForm(container);
+        const prevResult = await chrome.storage.local.get({
+            [WEBDAV_CONFIG_KEY]: null,
+            [LIGHT_SYNC_STATE_KEY]: null
+        });
+        const prevTarget = _getWebDAVTargetKey(prevResult[WEBDAV_CONFIG_KEY]);
+        const nextTarget = _getWebDAVTargetKey(config);
+
         await chrome.storage.local.set({ [WEBDAV_CONFIG_KEY]: config });
+
+        if (prevTarget && prevTarget !== nextTarget) {
+            const prevState = prevResult[LIGHT_SYNC_STATE_KEY];
+            if (prevState && typeof prevState === 'object') {
+                await chrome.storage.local.set({
+                    [LIGHT_SYNC_STATE_KEY]: {
+                        ...prevState,
+                        targetKey: nextTarget,
+                        baseRevision: 0,
+                        lastPushedHash: '',
+                        dismissedRevision: 0,
+                        pendingRemote: null,
+                        remoteHead: null,
+                        history: []
+                    }
+                });
+            }
+        }
     } catch (error) {
         console.error('[DataSettings] Failed to save WebDAV config:', error);
     }
@@ -484,8 +571,10 @@ async function _handleWebDAVTestConnection(container) {
         if (!container.isConnected) return;
 
         if (!result.success) {
-            const errorKey = `webdav_${result.message}`;
-            toast(t(errorKey) || t('webdavConnectionFailed') || 'Connection failed', { type: 'error' });
+            toast(
+                _translateWebdavError(result.message, 'webdavConnectionFailed', 'Connection failed'),
+                { type: 'error' }
+            );
             return;
         }
 
@@ -506,7 +595,10 @@ async function _handleWebDAVTestConnection(container) {
         if (checkResult.status === 'empty') {
             toast(t('webdavConnectedNoVersions') || 'Connected. No backup versions found.', { type: 'success' });
         } else if (checkResult.status === 'error') {
-            toast(t(`webdav_${checkResult.error}`) || t('webdavListFailed') || 'Failed to check remote backup', { type: 'error' });
+            toast(
+                _translateWebdavError(checkResult.error, 'webdavListFailed', 'Failed to check remote backup'),
+                { type: 'error' }
+            );
         } else {
             toast(t('webdavConnectionSuccess') || 'Connected. Choose a backup below to restore.', { type: 'success' });
         }
@@ -577,8 +669,7 @@ async function _refreshLightSyncUI(container, { forceShowVersions = false } = {}
 
 function _buildLightSyncStatusText(state) {
     if (state.lastError) {
-        const errorKey = `webdav_${state.lastError}`;
-        const label = t(errorKey) !== errorKey ? t(errorKey) : state.lastError;
+        const label = _translateWebdavError(state.lastError, 'webdavConnectionFailed', 'Sync failed');
         return _formatLightSyncTemplate(t('lightSyncStatusError') || 'Sync error: {error}', { error: label });
     }
     if (state.pendingRemote) {
@@ -709,7 +800,10 @@ async function _handleLightSyncCheckNow(container) {
         } else if (result.status === 'empty') {
             toast(t('lightSyncNoRemote') || 'No remote backup yet', { type: 'info' });
         } else if (result.status === 'error') {
-            toast(t(`webdav_${result.error}`) || t('webdavConnectionFailed') || 'Check failed', { type: 'error' });
+            toast(
+                _translateWebdavError(result.error, 'webdavConnectionFailed', 'Check failed'),
+                { type: 'error' }
+            );
         }
     } finally {
         if (btn && container.isConnected) btn.disabled = false;
@@ -755,7 +849,10 @@ async function _handleLightSyncPushNow(container) {
         } else if (result.status === 'up_to_date') {
             toast(t('lightSyncUpToDate') || 'Already up to date', { type: 'success' });
         } else if (result.status === 'error') {
-            toast(t(`webdav_${result.error}`) || t('webdavBackupFailed') || 'Backup failed', { type: 'error' });
+            toast(
+                _translateWebdavError(result.error, 'webdavBackupFailed', 'Backup failed'),
+                { type: 'error' }
+            );
         }
     } finally {
         if (btn && container.isConnected) btn.disabled = false;
@@ -763,6 +860,7 @@ async function _handleLightSyncPushNow(container) {
 }
 
 async function _handleLightSyncRestoreFile(container, item) {
+    if (_lightSyncRestoreInProgress) return;
     const { toast } = await import('../../shared/toast.js');
     const confirmKey = item.isLatest ? 'lightSyncRestoreConfirm' : 'lightSyncHistoryRestoreConfirm';
     const fallback = item.isLatest
@@ -775,26 +873,46 @@ async function _handleLightSyncRestoreFile(container, item) {
         }),
         { confirmLabel: t('webdavRestore') || 'Restore' }
     );
-    if (!confirmed) return;
+    if (!confirmed || _lightSyncRestoreInProgress) return;
+
+    _lightSyncRestoreInProgress = true;
+    const buttonsToDisable = container?.querySelectorAll
+        ? Array.from(container.querySelectorAll('.webdav-restore-btn, #lightSyncPushNow, #lightSyncCheckNow'))
+        : [];
+    for (const button of buttonsToDisable) {
+        button.disabled = true;
+    }
 
     try {
-        const { restoreLightSync } = await import('../../platform/light-sync.js');
-        const result = await restoreLightSync(item.filename);
-        if (result.success) {
-            toast(t('lightSyncRestoreSuccess') || 'Backup restored, reloading...', { type: 'success' });
-            setTimeout(() => {
-                try {
-                    window.location.reload();
-                } catch {
-                    chrome.runtime.reload();
-                }
-            }, 800);
-        } else {
-            toast(t('lightSyncRestoreFailed') || 'Failed to restore backup', { type: 'error' });
-        }
+        await _withBackupProtection(async () => {
+            const { restoreLightSync } = await import('../../platform/light-sync.js');
+            const result = await restoreLightSync(item.filename);
+            if (result.success) {
+                toast(t('lightSyncRestoreSuccess') || 'Backup restored, reloading...', { type: 'success' });
+                setTimeout(() => {
+                    try {
+                        window.location.reload();
+                    } catch {
+                        chrome.runtime.reload();
+                    }
+                }, 800);
+            } else {
+                toast(
+                    _translateWebdavError(result.error, 'lightSyncRestoreFailed', 'Failed to restore backup'),
+                    { type: 'error' }
+                );
+            }
+        });
     } catch (error) {
         console.error('[DataSettings] Cloud restore failed:', error);
         toast(t('lightSyncRestoreFailed') || 'Failed to restore backup', { type: 'error' });
+    } finally {
+        _lightSyncRestoreInProgress = false;
+        if (container?.isConnected) {
+            for (const button of buttonsToDisable) {
+                button.disabled = false;
+            }
+        }
     }
 }
 
