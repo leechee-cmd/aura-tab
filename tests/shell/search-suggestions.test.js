@@ -348,6 +348,19 @@ describe('search suggestions', () => {
         search.destroy();
     });
 
+    it('trims whitespace from search input when dismissing the notice', async () => {
+        const search = await mountSearch();
+        search.searchInput.value = '  alpha  ';
+        search._showNotice = true;
+        search._noticeDecided = true;
+        const renderSpy = vi.spyOn(search, '_renderSuggestions').mockResolvedValue();
+
+        search._dismissNotice();
+
+        expect(renderSpy).toHaveBeenCalledWith('alpha');
+        search.destroy();
+    });
+
     it('turns suggestions off from the notice row', async () => {
         setStorageData({ searchHistory: [{ q: 'alpha', t: 1 }] }, 'local');
         const search = await mountSearch();

@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/leechee-cmd/aura-tab/actions/workflows/ci.yml/badge.svg)](https://github.com/leechee-cmd/aura-tab/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)](https://github.com/leechee-cmd/aura-tab/releases)
+[![Version](https://img.shields.io/badge/version-1.1.0-blue.svg)](https://github.com/leechee-cmd/aura-tab/releases)
 
 A calm, fast new tab for Chrome and Edge: 4K wallpapers, dynamic light, a macOS-style Dock and
 Launchpad, quick links, and an immersive photo viewer. No account required. No telemetry.

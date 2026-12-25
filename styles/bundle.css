@@ -218,9 +218,6 @@
     /* Strong ease-out for interactive UI (design-engineering convention) */
     --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
 
-    --launchpad-page-inactive-scale: 0.985;
-    --launchpad-page-inactive-opacity: 0.92;
-
     /* Press feedback: keep within ~0.95–0.98; decorative entrances use --scale-overlay-initial */
     --scale-lift: 1.06;
     --scale-lift-subtle: 1.03;
@@ -2759,7 +2756,7 @@ html:not([data-search-open='1']) .layout-container .search-container .search-inp
 
 .launchpad-search-results {
     width: 100%;
-    max-width: 900px;
+    max-width: var(--lp-max-width, 900px);
     flex: 1;
     display: none;
     grid-template-columns: repeat(var(--lp-grid-columns, 6), 1fr);
@@ -4670,6 +4667,10 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
 
     width: max-content;
     max-width: min(92vw, 480px);
+}
+
+body:has(#lightSyncBanner) .toast-container {
+    top: 76px;
 }
 
 .toast {

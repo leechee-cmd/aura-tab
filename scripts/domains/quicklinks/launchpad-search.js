@@ -5,6 +5,7 @@ import {
     getTitleFromUrl,
     createIconElement
 } from './icon-renderer.js';
+import { createFolderGridIcon } from './launchpad-folder.js';
 
 const launchpadSearchMethods = {
     _setupSearchInput() {
@@ -95,8 +96,10 @@ const launchpadSearchMethods = {
 
     _createSearchResultItem(item, keywords) {
         const el = document.createElement('div');
-        el.className = 'launchpad-item';
+        const isFolder = item.type === 'folder';
+        el.className = isFolder ? 'launchpad-item launchpad-folder' : 'launchpad-item';
         el.dataset.id = item._id;
+        if (isFolder) el.dataset.type = 'folder';
         el.tabIndex = 0;
 
         const iconDiv = this._getSearchResultIcon(item);
@@ -104,7 +107,9 @@ const launchpadSearchMethods = {
         const title = document.createElement('span');
         title.className = 'launchpad-title';
 
-        const titleText = item.title || getTitleFromUrl(item.url);
+        const titleText = isFolder
+            ? (item.title || t('folderDefaultName'))
+            : (item.title || getTitleFromUrl(item.url));
         if (keywords.length > 0) {
             title.innerHTML = this._highlightText(titleText, keywords);
         } else {
@@ -161,6 +166,22 @@ const launchpadSearchMethods = {
 
     _getSearchResultIcon(item) {
         if (!this._searchResultIcons) this._searchResultIcons = new Map();
+        if (item.type === 'folder') {
+            const children = Array.isArray(item.children) ? item.children : [];
+            const childPreview = children.slice(0, 4).map((childId) => {
+                const child = store.getItem(childId);
+                if (!child) return String(childId || '');
+                const childAppearance = child.iconAppearance ? JSON.stringify(child.iconAppearance) : '';
+                return `${childId}:${child.title || ''}:${child.url || ''}:${child.icon || ''}:${childAppearance}`;
+            }).join('|');
+            const folderKey = `folder:${item.title || ''}:${children.join(',')}:${childPreview}`;
+            const cachedFolder = this._searchResultIcons.get(item._id);
+            if (cachedFolder && cachedFolder.key === folderKey) return cachedFolder.icon;
+
+            const icon = createFolderGridIcon(item, 'launchpad');
+            this._searchResultIcons.set(item._id, { key: folderKey, icon });
+            return icon;
+        }
         const appearanceKey = item.iconAppearance ? JSON.stringify(item.iconAppearance) : '';
         const key = `${item.icon || ''}:${item.url || ''}:${item.title || ''}:${appearanceKey}`;
         const cached = this._searchResultIcons.get(item._id);

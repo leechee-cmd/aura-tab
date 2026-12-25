@@ -37,7 +37,7 @@ function computeFolderCols(childCount, launchpadCols) {
 /**
  * Create a 2×2 thumbnail grid icon for a folder
  */
-function createFolderGridIcon(folder, classPrefix) {
+export function createFolderGridIcon(folder, classPrefix) {
     const iconDiv = document.createElement('div');
     iconDiv.className = `${classPrefix}-icon ${classPrefix}-folder-icon`;
 
@@ -192,6 +192,21 @@ const launchpadFolderMethods = {
         this._folderWheelState = { hasTriggered: false };
         this._resetFolderDragSession();
 
+        // Remove any active or exiting folder overlay before opening the new one
+        this._timers.clearTimeout('folderOverlayRemove');
+        this._timers.cancelAnimationFrame('folderOverlayOpen1');
+        this._timers.cancelAnimationFrame('folderOverlayOpen2');
+        if (this._activeFolderOverlay) {
+            this._destroyFolderOverlaySortable(this._activeFolderOverlay);
+            this._activeFolderOverlay.remove();
+            this._activeFolderOverlay = null;
+            modalLayer.unregister(FOLDER_OVERLAY_MODAL_ID);
+        }
+        if (this._exitingFolderOverlay) {
+            this._exitingFolderOverlay.remove();
+            this._exitingFolderOverlay = null;
+        }
+
         // Capture folder icon position for transform-origin
         const folderEl = this._dom.pagesContainer?.querySelector(
             `.launchpad-folder[data-id="${folderId}"]`
@@ -200,6 +215,7 @@ const launchpadFolderMethods = {
         const iconRect = iconEl?.getBoundingClientRect();
 
         const overlay = this._createFolderOverlayDom(folder);
+        this._activeFolderOverlay = overlay;
         document.body.appendChild(overlay);
 
         this._folderOverlayPreviousActive = document.activeElement;
@@ -222,10 +238,12 @@ const launchpadFolderMethods = {
         );
         modalLayer.bringToFront(FOLDER_OVERLAY_MODAL_ID);
 
-        requestAnimationFrame(() => {
+        this._timers.requestAnimationFrame('folderOverlayOpen1', () => {
+            if (this._state.isDestroyed || this._state.openFolderId !== folderId || !overlay.isConnected) return;
             overlay.classList.add('active');
             const titleInput = overlay.querySelector('.launchpad-folder-title-input');
-            requestAnimationFrame(() => {
+            this._timers.requestAnimationFrame('folderOverlayOpen2', () => {
+                if (this._state.isDestroyed || this._state.openFolderId !== folderId || !overlay.isConnected) return;
                 titleInput?.focus?.({ preventScroll: true });
             });
         });
@@ -236,8 +254,7 @@ const launchpadFolderMethods = {
         } else {
             sortableManager.preload().then((isReady) => {
                 if (!isReady || this._state.isDestroyed || !this._state.isOpen) return;
-                const currentOverlay = document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folderId}"]`);
-                if (currentOverlay !== overlay) return;
+                if (this._activeFolderOverlay !== overlay || this._state.openFolderId !== folderId) return;
                 this._initFolderOverlaySortable(overlay, folderId);
             }).catch(() => { });
         }
@@ -317,8 +334,30 @@ const launchpadFolderMethods = {
             }
         });
 
-        // Keyboard navigation
+        // Keyboard navigation & focus trap
         overlay.addEventListener('keydown', (e) => {
+            if (e.key === 'Tab') {
+                const focusables = Array.from(overlay.querySelectorAll(
+                    'input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                )).filter((el) => !el.hidden && !el.closest?.('[hidden]') && el.getAttribute?.('aria-hidden') !== 'true');
+                if (focusables.length === 0) return;
+                const active = document.activeElement;
+                const currentIndex = focusables.indexOf(active);
+                e.preventDefault();
+                e.stopPropagation();
+                if (currentIndex === -1) {
+                    (e.shiftKey ? focusables[focusables.length - 1] : focusables[0])?.focus();
+                    return;
+                }
+                const nextIndex = e.shiftKey
+                    ? (currentIndex - 1 + focusables.length) % focusables.length
+                    : (currentIndex + 1) % focusables.length;
+                focusables[nextIndex]?.focus();
+                return;
+            }
+
+            if (e.target?.closest?.('input, textarea')) return;
+
             if (e.key === 'ArrowLeft') {
                 e.preventDefault();
                 this._goToFolderPage(overlay, (this._state.folderCurrentPage || 0) - 1);
@@ -731,7 +770,7 @@ const launchpadFolderMethods = {
     },
 
     _clearFolderDragClasses(overlay) {
-        const targetOverlay = overlay || document.querySelector('.launchpad-folder-overlay');
+        const targetOverlay = overlay || this._activeFolderOverlay;
         if (!targetOverlay) return;
 
         for (const page of targetOverlay.querySelectorAll('.launchpad-folder-content.in-drag')) {
@@ -744,7 +783,7 @@ const launchpadFolderMethods = {
     },
 
     _resetFolderDragSession() {
-        const overlay = this._folderDragSession?.overlay || document.querySelector('.launchpad-folder-overlay');
+        const overlay = this._folderDragSession?.overlay || this._activeFolderOverlay;
         this._stopFolderAutoPaging();
         this._timers.clearTimeout('folderGhostPage');
         this._timers.clearTimeout('folderGhostPageRetry');
@@ -767,7 +806,7 @@ const launchpadFolderMethods = {
         if (this._state.isDestroyed) return;
 
         const overlay = evt.from?.closest('.launchpad-folder-overlay')
-            || document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folderId}"]`);
+            || (this._activeFolderOverlay?.dataset?.folderId === folderId ? this._activeFolderOverlay : null);
         if (!overlay) return;
 
         const pointerX = evt.originalEvent?.clientX;
@@ -804,7 +843,7 @@ const launchpadFolderMethods = {
         const session = this._folderDragSession;
         const activeOverlay = session?.overlay?.isConnected
             ? session.overlay
-            : document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folderId}"]`);
+            : (this._activeFolderOverlay?.dataset?.folderId === folderId ? this._activeFolderOverlay : null);
         const releaseX = evt.originalEvent?.clientX;
         const releaseY = evt.originalEvent?.clientY;
         const pointerPos = Number.isFinite(releaseX) && Number.isFinite(releaseY)
@@ -822,7 +861,7 @@ const launchpadFolderMethods = {
         } finally {
             const overlay = activeOverlay?.isConnected
                 ? activeOverlay
-                : document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folderId}"]`);
+                : (this._activeFolderOverlay?.dataset?.folderId === folderId ? this._activeFolderOverlay : null);
             const pendingOverlayRefresh = Boolean(session?.pendingOverlayRefresh);
             const pendingGridRerender = Boolean(session?.pendingGridRerender);
 
@@ -899,7 +938,9 @@ const launchpadFolderMethods = {
      * Refresh the folder overlay content
      */
     _refreshFolderOverlay(folderId) {
-        const overlay = document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folderId}"]`);
+        const overlay = this._activeFolderOverlay?.dataset?.folderId === folderId
+            ? this._activeFolderOverlay
+            : null;
         if (!overlay) return;
 
         const folder = store.getItem(folderId);
@@ -954,9 +995,28 @@ const launchpadFolderMethods = {
     /**
      * Close the folder overlay with scale-back animation
      */
-    _closeFolderOverlay() {
-        const overlay = document.querySelector('.launchpad-folder-overlay');
-        if (!overlay) return;
+    _closeFolderOverlay({ immediate = false } = {}) {
+        this._timers.clearTimeout('folderOverlayRemove');
+        this._timers.cancelAnimationFrame('folderOverlayOpen1');
+        this._timers.cancelAnimationFrame('folderOverlayOpen2');
+
+        const overlay = this._activeFolderOverlay;
+        this._activeFolderOverlay = null;
+
+        if (immediate && this._exitingFolderOverlay) {
+            this._exitingFolderOverlay.remove();
+            this._exitingFolderOverlay = null;
+        }
+
+        if (!overlay) {
+            if (this._state.openFolderId) {
+                this._state.openFolderId = null;
+                this._state.folderCurrentPage = 0;
+                this._folderWheelState = null;
+                modalLayer.unregister(FOLDER_OVERLAY_MODAL_ID);
+            }
+            return;
+        }
 
         const prevFocus = this._folderOverlayPreviousActive;
         this._folderOverlayPreviousActive = null;
@@ -977,7 +1037,7 @@ const launchpadFolderMethods = {
 
         // Recalculate transform-origin for close animation
         const folderId = this._state.openFolderId;
-        if (folderId) {
+        if (!immediate && folderId) {
             const folderEl = this._dom.pagesContainer?.querySelector(
                 `.launchpad-folder[data-id="${folderId}"]`
             );
@@ -998,9 +1058,17 @@ const launchpadFolderMethods = {
 
         this._timers.clearTimeout('folderGestureEnd');
 
-        this._timers.setTimeout('folderOverlayRemove', () => {
+        if (immediate) {
             overlay.remove();
-        }, 300);
+        } else {
+            this._exitingFolderOverlay = overlay;
+            this._timers.setTimeout('folderOverlayRemove', () => {
+                overlay.remove();
+                if (this._exitingFolderOverlay === overlay) {
+                    this._exitingFolderOverlay = null;
+                }
+            }, 300);
+        }
 
         this._state.openFolderId = null;
         this._state.folderCurrentPage = 0;
@@ -1121,6 +1189,11 @@ const launchpadFolderMethods = {
     },
 
     _handleFolderStoreEvent(event, data) {
+        if (this._dragState.isDragging) {
+            this._pendingRerender = true;
+            this._deferredRerenderExecutor?.start();
+            return;
+        }
         if (event === 'folderCreated' || event === 'folderDeleted') {
             if (this._isFolderDragActive(this._state.openFolderId)) {
                 this._deferFolderStoreEffects(this._state.openFolderId, { gridRerender: true });

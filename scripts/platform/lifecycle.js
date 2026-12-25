@@ -19,7 +19,7 @@ export class DragStateMachine {
         return this.#state === 'idle';
     }
     startDrag() {
-        if (this.#state !== 'idle') return false;
+        if (this.#state === 'dragging') return false;
         this.#clearCooldown();
         this.#transition('dragging');
         return true;

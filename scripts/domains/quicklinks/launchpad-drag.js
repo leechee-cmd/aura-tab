@@ -133,6 +133,32 @@ const launchpadDragMethods = {
         this._cancelClickOnRelease = onRelease;
         window.addEventListener('pointerup', onRelease, true);
         window.addEventListener('pointercancel', onRelease, true);
+        this._timers.setTimeout('canceledDragClickGuard', () => {
+            this._clearCanceledDragClickGuard();
+        }, 400);
+    },
+
+    _bindDragCancelListeners() {
+        this._unbindDragCancelListeners();
+        const onBlur = () => {
+            if (this._dragState.isDragging) this._cancelGridDrag();
+        };
+        const onVisibilityChange = () => {
+            if (document.hidden && this._dragState.isDragging) this._cancelGridDrag();
+        };
+        this._dragBlurRemover = this._events.add(window, 'blur', onBlur);
+        this._dragVisibilityRemover = this._events.add(document, 'visibilitychange', onVisibilityChange);
+    },
+
+    _unbindDragCancelListeners() {
+        if (this._dragBlurRemover) {
+            this._dragBlurRemover();
+            this._dragBlurRemover = null;
+        }
+        if (this._dragVisibilityRemover) {
+            this._dragVisibilityRemover();
+            this._dragVisibilityRemover = null;
+        }
     },
 
     _finishCanceledGridDrag() {
@@ -143,25 +169,22 @@ const launchpadDragMethods = {
         this._cancelGridDragRender = true;
         this._dragState.reset();
         this._stopAutoScroll();
+        this._unbindDragCancelListeners();
         this._currentDraggedId = null;
         this._resetSortSwapDelay();
         this._resetFolderMergeHover();
         this._restoreFallbackDragStyles({ item });
         this._clearDragClasses();
+        this._cleanupLingeringFallback();
         document.body.classList.remove('launchpad-dragging', 'app-dragging');
         this._dom.container?.classList.remove('launchpad-dragging');
         this._exitArrangeMode();
         this._clearGridDragSnapshot();
         this._armCanceledDragClickGuard();
 
-        if (!snapshot) return;
-        void store.reorderFromDom(snapshot, { silent: true }).then(() => {
-            if (render && !this._state.isDestroyed && this._state.isOpen && !this._dragState.isDragging) {
-                this._rerenderPages();
-            }
-        }).catch((error) => {
-            console.warn('[Launchpad] Failed to restore canceled drag:', error);
-        });
+        if (snapshot && render && !this._state.isDestroyed && this._state.isOpen && !this._dragState.isDragging) {
+            this._rerenderPages();
+        }
     },
 
     _handleDragStart(evt) {
@@ -207,6 +230,7 @@ const launchpadDragMethods = {
         });
 
         this._startAutoScroll();
+        this._bindDragCancelListeners();
     },
 
     _resetSortSwapDelay() {
@@ -313,6 +337,9 @@ const launchpadDragMethods = {
         }
         if (this._state.isDestroyed || !this._dragState.isDragging) return;
 
+        this._timers.cancelAnimationFrame('dragStart');
+        this._unbindDragCancelListeners();
+
         const gridOrderChanged = JSON.stringify(this._gridDragSnapshot) !== JSON.stringify(this._getGridPageOrder());
         this._clearGridDragSnapshot();
         this._dragState.endDrag();
@@ -390,9 +417,21 @@ const launchpadDragMethods = {
             return;
         }
 
+        const cleanupDragVisuals = () => {
+            if (this._dragState.isDragging) return;
+            document.body.classList.remove('launchpad-dragging');
+            document.body.classList.remove('app-dragging');
+            this._dom.container?.classList.remove('launchpad-dragging');
+            this._clearDragClasses();
+            this._cleanupLingeringFallback();
+        };
+
         // Normal drag-end: sync order from DOM
         this._timers.requestAnimationFrame('dragEndPhase1', () => {
-            if (this._state.isDestroyed || !this._state.isOpen) return;
+            if (this._state.isDestroyed || !this._state.isOpen) {
+                cleanupDragVisuals();
+                return;
+            }
 
             this._syncOrderFromDom({ silent: true }).then(() => {
                 if (this._state.isDestroyed || !this._state.isOpen || this._dragState.isDragging) return;
@@ -400,13 +439,11 @@ const launchpadDragMethods = {
 
                 this._timers.requestAnimationFrame('dragEndPhase2', () => {
                     if (this._state.isDestroyed || !this._state.isOpen || this._dragState.isDragging) return;
-
-                    document.body.classList.remove('launchpad-dragging');
-                    document.body.classList.remove('app-dragging');
-                    this._dom.container?.classList.remove('launchpad-dragging');
-                    this._clearDragClasses();
-                    this._cleanupLingeringFallback();
+                    cleanupDragVisuals();
                 });
+            }).catch((error) => {
+                console.warn('[Launchpad] Failed to sync order from DOM:', error);
+                cleanupDragVisuals();
             });
         });
 

@@ -211,6 +211,10 @@ class Launchpad {
         this._previousActiveElement = null;
         /** @type {Element | null} */
         this._folderOverlayPreviousActive = null;
+        this._activeFolderOverlay = null;
+        this._exitingFolderOverlay = null;
+        this._dragBlurRemover = null;
+        this._dragVisibilityRemover = null;
         this._gridColumns = 6;
         this._gridRows = 4;
         this._unsubscribeStore = null;
@@ -281,11 +285,12 @@ class Launchpad {
         this._clearCanceledDragClickGuard?.();
         this._disconnectIconObserver?.();
         this._exitArrangeMode();
-        this._state.isDestroyed = true;
 
         if (this._state.isOpen) {
-            this.close();
+            this.close({ force: true });
         }
+
+        this._state.isDestroyed = true;
 
         if (this._unsubscribeStore) {
             this._unsubscribeStore();
@@ -467,16 +472,23 @@ class Launchpad {
         }, this._config.MOTION.settledDelayMs);
     }
 
-    close() {
+    close({ force = false } = {}) {
         if (this._state.isDestroyed || !this._dom.overlay) return;
         if (!this._state.isOpen) return;
 
         if (this._dragState.isDragging) this._cancelGridDrag({ render: false });
         this._exitArrangeMode();
 
-        if (this._state.isSearching && this._state.searchQuery) {
+        if (!force && this._state.isSearching && this._state.searchQuery) {
             this._clearSearch();
             return;
+        }
+
+        // Immediately close any open/exiting folder overlay so modalLayer is unregistered
+        this._folderGridDirty = false;
+        this._folderGridNeedsFullRerender = false;
+        if (this._state.openFolderId || this._activeFolderOverlay || this._exitingFolderOverlay) {
+            this._closeFolderOverlay({ immediate: true });
         }
 
         this._state.isOpen = false;
@@ -510,13 +522,6 @@ class Launchpad {
         this._disconnectIconObserver?.();
         this._resetVisualState();
 
-        // Remove any open folder overlay DOM
-        const folderOverlay = document.querySelector('.launchpad-folder-overlay');
-        if (folderOverlay) {
-            this._destroyFolderOverlaySortable(folderOverlay);
-            folderOverlay.remove();
-        }
-
         contextMenu.close();
     }
 
@@ -533,6 +538,7 @@ class Launchpad {
             this._resizeRemover();
             this._resizeRemover = null;
         }
+        this._unbindDragCancelListeners?.();
     }
 
     _cleanupTimersAndRAFs() {
@@ -556,6 +562,8 @@ class Launchpad {
         this._timers.cancelAnimationFrame('dragEndPhase2');
         this._timers.cancelAnimationFrame('folderDragStart');
         this._timers.cancelAnimationFrame('folderDragFinalize');
+        this._timers.cancelAnimationFrame('folderOverlayOpen1');
+        this._timers.cancelAnimationFrame('folderOverlayOpen2');
         this._timers.clearTimeout('postDragClick');
         this._timers.clearTimeout('canceledDragClickGuard');
         this._deferredRerenderExecutor?.cancel();
@@ -615,6 +623,7 @@ class Launchpad {
     _handleKeydown(e) {
         if (this._state.isDestroyed || !this._state.isOpen) return;
         if (this._state.isPaused) return;
+        if (this._state.openFolderId) return;
 
         if (e.key === 'Escape' && this._dragState.isDragging) {
             e.preventDefault();
@@ -902,7 +911,6 @@ class Launchpad {
                 const pageIdx = pos ? pos.pageIndex : null;
                 const itemIdx = pos ? pos.itemIndex : null;
                 await store.createFolder('', [id], pageIdx, itemIdx);
-                this._rerenderPages();
                 toast(t('toastFolderCreated'));
             };
         }

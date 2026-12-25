@@ -228,7 +228,7 @@ describe('Complete Drag Flow Integration', () => {
         ctx.destroy();
     });
 
-    it('should prevent operations during cooldown', () => {
+    it('should allow restarting a drag during cooldown while blocking normal operations', () => {
         const ctx = createDragContext();
 
         ctx.startDrag('item1');
@@ -237,12 +237,17 @@ describe('Complete Drag Flow Integration', () => {
         expect(ctx.dragState.isDragging).toBe(false);
         expect(ctx.dragState.canOperate).toBe(false);
 
-        // Try to start another drag during cooldown
-        expect(ctx.startDrag('item2')).toBe(false);
+        // Starting another drag during cooldown succeeds and cancels the old cooldown
+        expect(ctx.startDrag('item2')).toBe(true);
+        expect(ctx.dragState.isDragging).toBe(true);
 
         vi.advanceTimersByTime(150);
+        expect(ctx.dragState.isDragging).toBe(true);
+        expect(ctx.dragState.canOperate).toBe(false);
+
+        ctx.endDrag();
+        vi.advanceTimersByTime(150);
         expect(ctx.dragState.canOperate).toBe(true);
-        expect(ctx.startDrag('item2')).toBe(true);
 
         ctx.destroy();
     });

@@ -150,7 +150,17 @@ const launchpadGridMethods = {
         if (!item || !item._id) return;
 
         if (this._dom.pagesContainer) {
-            this._updateItemElementById(this._dom.pagesContainer, item);
+            const updated = this._updateItemElementById(this._dom.pagesContainer, item);
+            if (!updated) {
+                const parentFolder = store.getFolderForItem?.(item._id);
+                if (parentFolder) {
+                    this._updateFolderElementInGrid?.(parentFolder._id);
+                    const folderEl = this._dom.pagesContainer.querySelector(`.launchpad-folder[data-id="${parentFolder._id}"]`);
+                    if (folderEl) {
+                        folderEl.dataset.renderKey = buildItemRenderKey(parentFolder);
+                    }
+                }
+            }
         }
 
         if (this._state.isSearching && this._dom.searchResults) {
@@ -160,11 +170,12 @@ const launchpadGridMethods = {
 
     _updateItemElementById(container, item) {
         const itemEl = container.querySelector(`.launchpad-item[data-id="${item._id}"]`);
-        if (!itemEl) return;
+        if (!itemEl) return false;
 
         updateLaunchpadTitle(itemEl, item, 'launchpad');
         updateLaunchpadIcon(itemEl, item, 'launchpad');
         itemEl.dataset.renderKey = buildItemRenderKey(item);
+        return true;
     },
 
     _deleteItemIncremental(itemId) {

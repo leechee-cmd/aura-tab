@@ -1883,35 +1883,41 @@ class Store {
         if (ids.length === 0) {
             return { committed: false, removedIds: [], dockChanged: false };
         }
-        const idsSet = new Set(ids);
         const dockBefore = this.dockPins.length;
-        // Collect folders that need children pruned (removing a child from a folder)
-        const folderUpdates = {};
-        for (const id of ids) {
-            if (this._isFolderId(id)) continue; // Folder itself being removed
-            const parentFolder = this.getFolderForItem(id);
-            if (parentFolder && !idsSet.has(parentFolder._id)) {
-                if (!folderUpdates[parentFolder._id]) {
-                    folderUpdates[parentFolder._id] = { ...parentFolder, children: [...parentFolder.children] };
-                }
-                folderUpdates[parentFolder._id].children = folderUpdates[parentFolder._id].children.filter(cid => cid !== id);
-            }
-        }
-        // Folders that become empty or have only 1 child left should be dissolved
-        const foldersToDissolve = [];
-        const itemsToRelease = new Map();
-        for (const [fid, updated] of Object.entries(folderUpdates)) {
-            if (updated.children.length <= 1) {
-                foldersToDissolve.push(fid);
-                itemsToRelease.set(fid, updated.children);
-                idsSet.add(fid);
-                delete folderUpdates[fid];
-            }
-        }
-        const updatedFolderIds = Object.keys(folderUpdates);
-        const itemsToSet = updatedFolderIds.length > 0 ? folderUpdates : null;
-        const allIdsToRemove = Array.from(idsSet);
+        let foldersToDissolve = [];
+        let itemsToRelease = new Map();
+        let updatedFolderIds = [];
+        let allIdsToRemove = [];
+
         const committed = await this._enqueueWrite(async () => {
+            const chunkSnapshot = await this._readChunkedItemsMap();
+            const idsSet = new Set(ids);
+            // Collect folders that need children pruned based on the latest committed snapshot
+            const folderUpdates = {};
+            for (const [entryId, rawEntry] of chunkSnapshot.itemsById.entries()) {
+                if (!rawEntry || rawEntry.type !== 'folder' || idsSet.has(entryId)) continue;
+                const folder = this._normalizeFolderData(rawEntry);
+                if (!folder) continue;
+                const filteredChildren = folder.children.filter(cid => !idsSet.has(cid));
+                if (filteredChildren.length !== folder.children.length) {
+                    folderUpdates[folder._id] = { ...folder, children: filteredChildren };
+                }
+            }
+            // Folders that become empty or have only 1 child left should be dissolved
+            foldersToDissolve = [];
+            itemsToRelease = new Map();
+            for (const [fid, updated] of Object.entries(folderUpdates)) {
+                if (updated.children.length <= 1) {
+                    foldersToDissolve.push(fid);
+                    itemsToRelease.set(fid, updated.children);
+                    idsSet.add(fid);
+                    delete folderUpdates[fid];
+                }
+            }
+            updatedFolderIds = Object.keys(folderUpdates);
+            const itemsToSet = updatedFolderIds.length > 0 ? folderUpdates : null;
+            allIdsToRemove = Array.from(idsSet);
+
             return this._commit({
                 itemIdsToRemove: allIdsToRemove,
                 itemsToSet,
@@ -1919,12 +1925,13 @@ class Store {
                     const removeSet = new Set(allIdsToRemove);
                     let nextItems = items.slice();
                     for (const [fid, remaining] of itemsToRelease.entries()) {
+                        const toRelease = remaining.filter(cid => !removeSet.has(cid) && !nextItems.includes(cid));
+                        if (toRelease.length === 0) continue;
                         const folderIdx = nextItems.indexOf(fid);
-                        if (folderIdx >= 0 && remaining.length > 0) {
-                            const toRelease = remaining.filter(cid => !removeSet.has(cid) && !nextItems.includes(cid));
-                            if (toRelease.length > 0) {
-                                nextItems.splice(folderIdx + 1, 0, ...toRelease);
-                            }
+                        if (folderIdx >= 0) {
+                            nextItems.splice(folderIdx + 1, 0, ...toRelease);
+                        } else {
+                            nextItems.push(...toRelease);
                         }
                     }
                     nextItems = nextItems.filter(entry => !removeSet.has(entry));
@@ -2321,18 +2328,30 @@ class Store {
     async addToFolder(folderId, itemId) {
         this._assertNotDestroyed();
         if (!folderId || !itemId) return false;
-        const folder = this.getItem(folderId);
-        if (!folder || folder.type !== 'folder') return false;
         if (this._isSystemItemId(itemId) || this._isFolderId(itemId)) return false;
-        if (folder.children.includes(itemId)) return true; // Already in folder
-        if (folder.children.length >= CONFIG.MAX_FOLDER_CHILDREN) return false;
 
-        const updatedFolder = {
-            ...folder,
-            children: [...folder.children, itemId]
-        };
-
+        let result = false;
+        let changed = false;
         const committed = await this._enqueueWrite(async () => {
+            const chunkSnapshot = await this._readChunkedItemsMap();
+            const rawFolder = chunkSnapshot.itemsById.get(folderId);
+            if (!rawFolder || rawFolder.type !== 'folder') return null;
+            if (!chunkSnapshot.itemsById.has(itemId)) return null;
+            const folder = this._normalizeFolderData(rawFolder);
+            if (!folder) return null;
+            if (folder.children.includes(itemId)) {
+                result = true;
+                return null;
+            }
+            if (folder.children.length >= CONFIG.MAX_FOLDER_CHILDREN) return null;
+
+            const updatedFolder = {
+                ...folder,
+                children: [...folder.children, itemId]
+            };
+            changed = true;
+            result = true;
+
             return this._commit({
                 itemsToSet: { [folderId]: updatedFolder },
                 apply: ({ items, dockPins, tags }) => {
@@ -2342,27 +2361,49 @@ class Store {
                 }
             });
         });
-        await this._applyCommittedStateToMemory(committed);
-        this._notify('folderChanged', { folderId, action: 'addChild', itemId });
-        return true;
+        if (committed) {
+            await this._applyCommittedStateToMemory(committed);
+        }
+        if (changed) {
+            this._notify('folderChanged', { folderId, action: 'addChild', itemId });
+        }
+        return result;
     }
 
     async removeFromFolder(folderId, itemId) {
         this._assertNotDestroyed();
         if (!folderId || !itemId) return false;
-        const folder = this.getItem(folderId);
-        if (!folder || folder.type !== 'folder') return false;
-        if (!folder.children.includes(itemId)) return false;
 
-        const newChildren = folder.children.filter(id => id !== itemId);
-        // Auto-dissolve when folder has 0 or 1 child remaining
-        if (newChildren.length <= 1) {
-            return this._dissolveFolder(folderId, [...newChildren, itemId]);
-        }
-
-        const updatedFolder = { ...folder, children: newChildren };
-
+        let result = false;
+        let dissolvedChildren = null;
         const committed = await this._enqueueWrite(async () => {
+            const chunkSnapshot = await this._readChunkedItemsMap();
+            const rawFolder = chunkSnapshot.itemsById.get(folderId);
+            if (!rawFolder || rawFolder.type !== 'folder') return null;
+            const folder = this._normalizeFolderData(rawFolder);
+            if (!folder || !folder.children.includes(itemId)) return null;
+
+            const newChildren = folder.children.filter(id => id !== itemId);
+            result = true;
+
+            // Auto-dissolve when folder has 0 or 1 child remaining
+            if (newChildren.length <= 1) {
+                dissolvedChildren = [...newChildren, itemId];
+                return this._commit({
+                    itemIdsToRemove: [folderId],
+                    apply: ({ items, dockPins, tags }) => {
+                        const folderIdx = items.indexOf(folderId);
+                        const nextItems = items.filter(entry => entry !== folderId);
+                        const insertAt = folderIdx >= 0 ? Math.min(folderIdx, nextItems.length) : nextItems.length;
+                        const childrenToInsert = dissolvedChildren
+                            .filter(id => id && !nextItems.includes(id));
+                        nextItems.splice(insertAt, 0, ...childrenToInsert);
+                        return { items: nextItems, dockPins, tags };
+                    }
+                });
+            }
+
+            const updatedFolder = { ...folder, children: newChildren };
             return this._commit({
                 itemsToSet: { [folderId]: updatedFolder },
                 apply: ({ items, dockPins, tags }) => {
@@ -2378,9 +2419,14 @@ class Store {
                 }
             });
         });
+        if (!committed) return false;
         await this._applyCommittedStateToMemory(committed);
-        this._notify('folderChanged', { folderId, action: 'removeChild', itemId });
-        return true;
+        if (dissolvedChildren) {
+            this._notify('folderDeleted', { folderId, children: dissolvedChildren, dissolved: true });
+        } else {
+            this._notify('folderChanged', { folderId, action: 'removeChild', itemId });
+        }
+        return result;
     }
 
     async mergeItemsIntoFolder(draggedId, targetId) {
@@ -2473,28 +2519,44 @@ class Store {
     async reorderFolderChildren(folderId, newChildIds) {
         this._assertNotDestroyed();
         if (!folderId || !Array.isArray(newChildIds)) return false;
-        const folder = this.getItem(folderId);
-        if (!folder || folder.type !== 'folder') return false;
 
-        // Only keep IDs that are actually in the folder
-        const currentSet = new Set(folder.children);
-        const reordered = newChildIds.filter(id => currentSet.has(id));
-        // Append any children not in the new order (safety net)
-        for (const id of folder.children) {
-            if (!reordered.includes(id)) reordered.push(id);
-        }
-
-        const updatedFolder = { ...folder, children: reordered };
-
+        let result = false;
         const committed = await this._enqueueWrite(async () => {
+            const chunkSnapshot = await this._readChunkedItemsMap();
+            const rawFolder = chunkSnapshot.itemsById.get(folderId);
+            if (!rawFolder || rawFolder.type !== 'folder') return null;
+            const folder = this._normalizeFolderData(rawFolder);
+            if (!folder) return null;
+
+            // Only keep IDs that are actually in the folder
+            const currentSet = new Set(folder.children);
+            const reordered = [];
+            const seen = new Set();
+            for (const id of newChildIds) {
+                if (!currentSet.has(id) || seen.has(id)) continue;
+                seen.add(id);
+                reordered.push(id);
+            }
+            // Append any children not in the new order (safety net)
+            for (const id of folder.children) {
+                if (!seen.has(id)) {
+                    seen.add(id);
+                    reordered.push(id);
+                }
+            }
+
+            const updatedFolder = { ...folder, children: reordered };
+            result = true;
+
             return this._commit({
                 itemsToSet: { [folderId]: updatedFolder },
                 apply: ({ items, dockPins, tags }) => ({ items, dockPins, tags })
             });
         });
+        if (!committed) return false;
         await this._applyCommittedStateToMemory(committed);
         this._notify('folderChanged', { folderId, action: 'reorder' });
-        return true;
+        return result;
     }
     // ─── End Folder CRUD ─────────────────────────────────────
 }

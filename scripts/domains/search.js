@@ -753,7 +753,7 @@ class Search extends DisposableComponent {
         this._showNotice = false;
         this._noticeSeen = true;
         markNoticeSeen(this);
-        void this._renderSuggestions(this.searchInput?.value || '');
+        void this._renderSuggestions(this.searchInput?.value.trim() || '');
     }
 
     async _disableSuggestions() {

@@ -147,15 +147,18 @@ describe('DragStateMachine', () => {
             expect(stateMachine.canOperate).toBe(true);
         });
 
-        it('should not start drag during cooldown', () => {
+        it('should allow starting a new drag during cooldown and clear cooldown timer', () => {
             stateMachine.startDrag();
             stateMachine.endDrag();
 
             const result = stateMachine.startDrag();
 
-            expect(result).toBe(false);
-            expect(stateMachine.isDragging).toBe(false);
+            expect(result).toBe(true);
+            expect(stateMachine.isDragging).toBe(true);
             expect(stateMachine.canOperate).toBe(false);
+
+            vi.advanceTimersByTime(150);
+            expect(stateMachine.isDragging).toBe(true);
         });
 
         it('should not start drag during dragging', () => {

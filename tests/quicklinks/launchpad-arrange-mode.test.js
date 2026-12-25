@@ -195,7 +195,7 @@ describe('Launchpad arrange mode', () => {
         }
     });
 
-    it('cancels an active drag with Escape, restores the original grid snapshot and exits arranging', async () => {
+    it('cancels an active drag with Escape, restores the DOM order without writing store, and exits arranging', async () => {
         const inst = sortableInstances[0];
         const page = inst.pageEl;
         const items = Array.from(page.querySelectorAll('.launchpad-item'));
@@ -215,15 +215,16 @@ describe('Launchpad arrange mode', () => {
         expect(document.body.classList.contains('launchpad-dragging')).toBe(false);
         expect(launchpad._dom.overlay.classList.contains('launchpad-dragging')).toBe(false);
         expect(page.classList.contains('in-drag')).toBe(false);
-        expect(reorderSpy).toHaveBeenCalledTimes(1);
-        expect(reorderSpy.mock.calls[0][0]).toEqual([originalOrder]);
+        expect(reorderSpy).not.toHaveBeenCalled();
+        const restoredOrder = Array.from(launchpad._dom.pagesContainer.querySelectorAll('.launchpad-item'))
+            .map((item) => item.dataset.id);
+        expect(restoredOrder).toEqual(originalOrder);
     });
 
-    it('destroy during an active drag restores the grid snapshot and clears visual state', async () => {
+    it('destroy during an active drag clears visual state without writing stale snapshot to store', async () => {
         const inst = sortableInstances[0];
         const page = inst.pageEl;
         const items = Array.from(page.querySelectorAll('.launchpad-item'));
-        const originalOrder = items.map((item) => item.dataset.id);
         const reorderSpy = vi.spyOn(store, 'reorderFromDom').mockResolvedValue();
 
         launchpad._enterArrangeMode();
@@ -236,8 +237,7 @@ describe('Launchpad arrange mode', () => {
         expect(launchpad._dragState.isDragging).toBe(false);
         expect(page.classList.contains('in-drag')).toBe(false);
         expect(document.body.classList.contains('launchpad-dragging')).toBe(false);
-        expect(reorderSpy).toHaveBeenCalledTimes(1);
-        expect(reorderSpy.mock.calls[0][0]).toEqual([originalOrder]);
+        expect(reorderSpy).not.toHaveBeenCalled();
         launchpad = null;
     });
 
@@ -539,24 +539,23 @@ describe('Launchpad arrange mode', () => {
         }
     });
 
-    it('skips canceled drag rerender if a new drag starts before restore resolves', async () => {
+    it('restores synchronously via _rerenderPages without calling reorderFromDom and respects render: false', async () => {
         const inst = sortableInstances[0];
         const page = inst.pageEl;
         const [first] = page.querySelectorAll('.launchpad-item');
-        let resolveRestore;
-        vi.spyOn(store, 'reorderFromDom').mockImplementation(() => new Promise((resolve) => {
-            resolveRestore = resolve;
-        }));
+        const reorderSpy = vi.spyOn(store, 'reorderFromDom').mockResolvedValue();
         const rerenderSpy = vi.spyOn(launchpad, '_rerenderPages').mockImplementation(() => {});
 
         inst.config.onStart({ item: first, from: page, to: page });
-        launchpad._cancelGridDrag();
-        inst.config.onStart({ item: first, from: page, to: page });
-        resolveRestore();
-        await Promise.resolve();
-        await Promise.resolve();
-
+        launchpad._cancelGridDrag({ render: false });
+        expect(reorderSpy).not.toHaveBeenCalled();
         expect(rerenderSpy).not.toHaveBeenCalled();
+
+        inst.config.onStart({ item: first, from: page, to: page });
+        expect(launchpad._dragState.isDragging).toBe(true);
+        launchpad._cancelGridDrag();
+        expect(reorderSpy).not.toHaveBeenCalled();
+        expect(rerenderSpy).toHaveBeenCalledTimes(1);
     });
 
     it('clears rejected full-folder state on next move instead of staying stuck on cached rect', async () => {
