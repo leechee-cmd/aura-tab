@@ -16,13 +16,22 @@ import { createTextIconContent, normalizeIconAppearance } from './icon-appearanc
 const DEFAULT_ICON_SIZE = 64;
 const deferredIcons = new WeakMap();
 
+export function hasDeferredIcon(iconEl) {
+    return Boolean(iconEl && deferredIcons.has(iconEl));
+}
+
+export function loadDeferredIcon(iconEl, classPrefix) {
+    const item = iconEl ? deferredIcons.get(iconEl) : null;
+    if (!item) return false;
+    deferredIcons.delete(iconEl);
+    iconEl.replaceChildren();
+    iconEl.appendChild(createImageIconContent(item, classPrefix, iconEl));
+    return true;
+}
+
 export function loadDeferredIcons(page, classPrefix) {
     for (const icon of page.querySelectorAll(`.${classPrefix}-icon`)) {
-        const item = deferredIcons.get(icon);
-        if (!item) continue;
-        deferredIcons.delete(icon);
-        icon.replaceChildren();
-        icon.appendChild(createImageIconContent(item, classPrefix, icon));
+        loadDeferredIcon(icon, classPrefix);
     }
 }
 

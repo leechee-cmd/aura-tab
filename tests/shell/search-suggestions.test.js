@@ -333,6 +333,21 @@ describe('search suggestions', () => {
         again.destroy();
     });
 
+    it('dismisses only the notice without turning suggestions off', async () => {
+        setStorageData({ searchHistory: [{ q: 'alpha', t: 1 }] }, 'local');
+        const search = await mountSearch();
+        await search.openSuggestions({ refreshHistory: true });
+
+        expect(document.querySelector('.search-suggestions-notice')).not.toBeNull();
+        document.querySelector('.search-suggestions-notice-close').click();
+        await vi.waitFor(() => expect(document.querySelector('.search-suggestions-notice')).toBeNull());
+
+        expect(search.suggestionsEnabled).toBe(true);
+        expect(getStorageData('sync').searchSuggestions).not.toBe(false);
+        expect(getStorageData('local').searchSuggestionNoticeSeen).toBe(true);
+        search.destroy();
+    });
+
     it('turns suggestions off from the notice row', async () => {
         setStorageData({ searchHistory: [{ q: 'alpha', t: 1 }] }, 'local');
         const search = await mountSearch();

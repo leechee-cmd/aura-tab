@@ -214,6 +214,11 @@ class ModalLayerManager {
         return this.getTopLevel() <= this.#getPriority(level);
     }
 
+    isTopModal(id) {
+        const { topModals } = this.#getTopModals();
+        return topModals.length > 0 && topModals[topModals.length - 1].id === id;
+    }
+
     #getTopModals() {
         let topLevel = this.#getPriority(ModalLayerManager.LEVEL.BASE);
         let topModals = [];

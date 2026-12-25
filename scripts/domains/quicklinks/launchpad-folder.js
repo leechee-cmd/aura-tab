@@ -230,13 +230,17 @@ const launchpadFolderMethods = {
             });
         });
 
-        this._initFolderOverlaySortable(overlay, folderId);
-        this._getFolderSortableManager().preload().then((isReady) => {
-            if (!isReady || this._state.isDestroyed || !this._state.isOpen) return;
-            const currentOverlay = document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folderId}"]`);
-            if (currentOverlay !== overlay) return;
+        const sortableManager = this._getFolderSortableManager();
+        if (sortableManager.isReady) {
             this._initFolderOverlaySortable(overlay, folderId);
-        }).catch(() => { });
+        } else {
+            sortableManager.preload().then((isReady) => {
+                if (!isReady || this._state.isDestroyed || !this._state.isOpen) return;
+                const currentOverlay = document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folderId}"]`);
+                if (currentOverlay !== overlay) return;
+                this._initFolderOverlaySortable(overlay, folderId);
+            }).catch(() => { });
+        }
     },
 
     /**
@@ -517,6 +521,23 @@ const launchpadFolderMethods = {
         this._folderAutoPageDirection = null;
     },
 
+    _isPointerOutsideFolderPanel(overlay, x, y) {
+        if (!overlay || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+        const panel = overlay.querySelector('.launchpad-folder-panel');
+        const rect = panel?.getBoundingClientRect?.();
+        if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+        return x < rect.left || x > rect.right || y < rect.top || y > rect.bottom;
+    },
+
+    _getFolderAutoPageBounds(overlay) {
+        const panel = overlay.querySelector('.launchpad-folder-panel');
+        const panelRect = panel?.getBoundingClientRect?.();
+        if (panelRect && panelRect.width > 0 && panelRect.height > 0) {
+            return panelRect;
+        }
+        return overlay.getBoundingClientRect();
+    },
+
     _handleFolderPointerMove(e) {
         const session = this._folderDragSession;
         if (this._state.isDestroyed || !session?.isDragging) {
@@ -533,7 +554,17 @@ const launchpadFolderMethods = {
         const { clientX, clientY } = e;
         this._folderLastPointerPosition = { x: clientX, y: clientY };
 
-        const rect = overlay.getBoundingClientRect();
+        const isOutside = this._isPointerOutsideFolderPanel(overlay, clientX, clientY);
+        overlay.classList.toggle('is-dragging-outside', isOutside);
+        if (isOutside) {
+            this._timers.clearTimeout('folderAutoPage');
+            this._timers.clearTimeout('folderGhostPage');
+            this._folderGhostPageState.pending = false;
+            this._folderAutoPageDirection = null;
+            return;
+        }
+
+        const rect = this._getFolderAutoPageBounds(overlay);
         const edge = this._config.AUTO_PAGE_EDGE;
         let direction = null;
 
@@ -576,7 +607,7 @@ const launchpadFolderMethods = {
         const pages = overlay.querySelectorAll('.launchpad-folder-content');
         if (pages.length === 0) return;
 
-        const rect = overlay.getBoundingClientRect();
+        const rect = this._getFolderAutoPageBounds(overlay);
         const isLastPage = (this._state.folderCurrentPage || 0) === pages.length - 1;
         const clientX = this._folderLastPointerPosition?.x;
 
@@ -718,8 +749,9 @@ const launchpadFolderMethods = {
         this._timers.clearTimeout('folderGhostPage');
         this._timers.clearTimeout('folderGhostPageRetry');
         this._folderGhostPageState = { created: false, pending: false };
+        overlay?.classList.remove('is-dragging-outside');
         this._folderDragSession = null;
-        this._folderLastPointerPosition = { x: 0, y: 0 };
+        this._folderLastPointerPosition = { x: NaN, y: NaN };
         this._clearFolderDragClasses(overlay);
         this._restoreFallbackDragStyles(null);
         this._cleanupLingeringFallback();
@@ -738,6 +770,11 @@ const launchpadFolderMethods = {
             || document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folderId}"]`);
         if (!overlay) return;
 
+        const pointerX = evt.originalEvent?.clientX;
+        const pointerY = evt.originalEvent?.clientY;
+        this._folderLastPointerPosition = Number.isFinite(pointerX) && Number.isFinite(pointerY)
+            ? { x: pointerX, y: pointerY }
+            : { x: NaN, y: NaN };
         this._prepareFallbackDragStyles(evt);
         this._startFolderAutoPaging(overlay, folderId);
 
@@ -765,31 +802,42 @@ const launchpadFolderMethods = {
 
     async _handleFolderDragEnd(evt, folderId) {
         const session = this._folderDragSession;
+        const activeOverlay = session?.overlay?.isConnected
+            ? session.overlay
+            : document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folderId}"]`);
+        const releaseX = evt.originalEvent?.clientX;
+        const releaseY = evt.originalEvent?.clientY;
+        const pointerPos = Number.isFinite(releaseX) && Number.isFinite(releaseY)
+            ? { x: releaseX, y: releaseY }
+            : this._folderLastPointerPosition;
+        const releasedOutside = this._isPointerOutsideFolderPanel(activeOverlay, pointerPos?.x, pointerPos?.y);
+        let extractedOut = false;
         let hasError = false;
 
         try {
-            await this._handleFolderSortableEnd(evt, folderId);
+            extractedOut = await this._handleFolderSortableEnd(evt, folderId, { releasedOutside });
         } catch (error) {
             hasError = true;
             console.warn('[Launchpad] Folder sortable end failed:', error);
         } finally {
-            const overlay = session?.overlay?.isConnected
-                ? session.overlay
+            const overlay = activeOverlay?.isConnected
+                ? activeOverlay
                 : document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folderId}"]`);
             const pendingOverlayRefresh = Boolean(session?.pendingOverlayRefresh);
             const pendingGridRerender = Boolean(session?.pendingGridRerender);
 
+            overlay?.classList.remove('is-dragging-outside');
             this._stopFolderAutoPaging();
             this._timers.clearTimeout('folderGhostPage');
             this._timers.clearTimeout('folderGhostPageRetry');
 
-            if (overlay && !pendingOverlayRefresh && !hasError) {
+            if (overlay && !pendingOverlayRefresh && !hasError && !extractedOut) {
                 this._cleanupFolderGhostPage(overlay);
             }
 
             this._folderGhostPageState = { created: false, pending: false };
             this._folderDragSession = null;
-            this._folderLastPointerPosition = { x: 0, y: 0 };
+            this._folderLastPointerPosition = { x: NaN, y: NaN };
             this._restoreFallbackDragStyles(evt);
 
             this._timers.requestAnimationFrame('folderDragFinalize', () => {
@@ -802,17 +850,22 @@ const launchpadFolderMethods = {
                 this._cleanupLingeringFallback();
             });
 
-            const isOverlayOpenForFolder = this._state.openFolderId === folderId;
-            if (isOverlayOpenForFolder && folderId) {
-                this._markFolderGridDirty({ fullRerender: pendingGridRerender || hasError });
-            } else if (pendingGridRerender || hasError) {
-                this._rerenderPages();
-            } else if (folderId) {
-                this._updateFolderElementInGrid(folderId);
-            }
+            if (extractedOut && this._state.openFolderId === folderId) {
+                this._markFolderGridDirty({ fullRerender: true });
+                this._closeFolderOverlay();
+            } else {
+                const isOverlayOpenForFolder = this._state.openFolderId === folderId;
+                if (isOverlayOpenForFolder && folderId) {
+                    this._markFolderGridDirty({ fullRerender: pendingGridRerender || hasError });
+                } else if (pendingGridRerender || hasError) {
+                    this._rerenderPages();
+                } else if (folderId) {
+                    this._updateFolderElementInGrid(folderId);
+                }
 
-            if ((pendingOverlayRefresh || hasError) && this._state.openFolderId === folderId) {
-                this._refreshFolderOverlay(folderId);
+                if ((pendingOverlayRefresh || hasError) && this._state.openFolderId === folderId) {
+                    this._refreshFolderOverlay(folderId);
+                }
             }
         }
     },
@@ -831,7 +884,6 @@ const launchpadFolderMethods = {
             },
             onDelete: async () => {
                 await store.deleteItem(itemId);
-                this._refreshFolderOverlay(folderId);
             },
             onRemoveFromFolder: async () => {
                 await store.removeFromFolder(folderId, itemId);
@@ -886,13 +938,17 @@ const launchpadFolderMethods = {
         this._renderFolderIndicator(overlay, totalPages, currentPage);
         this._updateFolderPageDataAttributes(overlay);
 
-        this._initFolderOverlaySortable(overlay, folderId);
-        this._getFolderSortableManager().preload().then((isReady) => {
-            if (!isReady || this._state.isDestroyed) return;
-            if (!overlay.isConnected) return;
-            if (this._state.openFolderId !== folderId) return;
+        const sortableManager = this._getFolderSortableManager();
+        if (sortableManager.isReady) {
             this._initFolderOverlaySortable(overlay, folderId);
-        }).catch(() => { });
+        } else {
+            sortableManager.preload().then((isReady) => {
+                if (!isReady || this._state.isDestroyed) return;
+                if (!overlay.isConnected) return;
+                if (this._state.openFolderId !== folderId) return;
+                this._initFolderOverlaySortable(overlay, folderId);
+            }).catch(() => { });
+        }
     },
 
     /**
@@ -1007,6 +1063,7 @@ const launchpadFolderMethods = {
             chosenClass: 'sortable-chosen',
             forceFallback: true,
             fallbackOnBody: true,
+            supportPointer: true,
             fallbackClass: 'sortable-fallback',
             onChoose: (evt) => this._prepareFallbackDragStyles(evt),
             onStart: (evt) => this._handleFolderDragStart(evt, folderId),
@@ -1029,19 +1086,18 @@ const launchpadFolderMethods = {
         }
     },
 
-    async _handleFolderSortableEnd(evt, folderId) {
-        if (this._state.isDestroyed) return;
+    async _handleFolderSortableEnd(evt, folderId, { releasedOutside = false } = {}) {
+        if (this._state.isDestroyed) return false;
 
         const itemId = evt.item?.dataset?.id;
-        if (!itemId) return;
+        if (!itemId) return false;
 
         const fromFolder = evt.from?.closest('.launchpad-folder-content');
         const toFolder = evt.to?.closest('.launchpad-folder-content');
         const toPage = evt.to?.closest('.launchpad-page');
 
-        if (fromFolder && !toFolder && toPage) {
-            await store.removeFromFolder(folderId, itemId);
-            return;
+        if (fromFolder && ((!toFolder && toPage) || releasedOutside)) {
+            return await store.removeFromFolder(folderId, itemId);
         }
 
         if (fromFolder && toFolder) {
@@ -1055,18 +1111,24 @@ const launchpadFolderMethods = {
                 newChildIds.push(...ids);
             }
             await store.reorderFolderChildren(folderId, newChildIds);
-            return;
+            return false;
         }
 
         if (!fromFolder && toFolder) {
             await store.addToFolder(folderId, itemId);
         }
+        return false;
     },
 
     _handleFolderStoreEvent(event, data) {
         if (event === 'folderCreated' || event === 'folderDeleted') {
             if (this._isFolderDragActive(this._state.openFolderId)) {
                 this._deferFolderStoreEffects(this._state.openFolderId, { gridRerender: true });
+                return;
+            }
+            if (event === 'folderDeleted' && this._state.openFolderId && data?.folderId === this._state.openFolderId) {
+                this._closeFolderOverlay();
+                this._rerenderPages();
                 return;
             }
             if (this._state.openFolderId) {

@@ -54,6 +54,7 @@ function fillWebDavForm(container, { url = 'https://dav.example.com' } = {}) {
 describe('WebDAV connect and restore flow', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mocks.listFiles.mockReset();
         document.body.innerHTML = '';
         setStorageData({}, 'local');
         mocks.t.mockImplementation((key) => key);
@@ -139,5 +140,70 @@ describe('WebDAV connect and restore flow', () => {
         expect(mocks.testConnection).not.toHaveBeenCalled();
         expect(container.querySelector('#webdavVersionsSection').style.display).toBe('none');
         expect(mocks.toast).toHaveBeenCalledWith('webdavInvalidUrl', { type: 'error' });
+    });
+
+    it('ignores stale listFiles responses when a newer refresh finishes first', async () => {
+        let resolveFirst;
+        let resolveSecond;
+        mocks.listFiles
+            .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+            .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+
+        const win = {};
+        const container = await renderData(win);
+        fillWebDavForm(container);
+        const refreshBtn = container.querySelector('#webdavRefreshList');
+
+        refreshBtn.click();
+        await flushAsync();
+        refreshBtn.click();
+        await flushAsync();
+
+        expect(mocks.listFiles).toHaveBeenCalledTimes(2);
+        resolveSecond([{ filename: 'newer.zip', lastModified: '2026-01-03T00:00:00Z', contentLength: 512 }]);
+        await flushAsync();
+        resolveFirst([{ filename: 'older.zip', lastModified: '2026-01-01T00:00:00Z', contentLength: 256 }]);
+        await flushAsync();
+
+        const names = Array.from(container.querySelectorAll('.webdav-version-name')).map((el) => el.textContent);
+        expect(names).toEqual(['newer.zip']);
+    });
+
+    it('suppresses scroll and toast when container detaches during connect list load', async () => {
+        let resolveList;
+        mocks.listFiles.mockImplementationOnce(() => new Promise((resolve) => { resolveList = resolve; }));
+
+        const win = {};
+        const container = await renderData(win);
+        fillWebDavForm(container);
+        const scroll = vi.fn();
+        container.querySelector('#webdavVersionsSection').scrollIntoView = scroll;
+
+        container.querySelector('#webdavTestConnection').click();
+        await flushAsync();
+        container.remove();
+        resolveList([{ filename: 'remote.zip', lastModified: '2026-01-03T00:00:00Z', contentLength: 512 }]);
+        await flushAsync();
+
+        expect(scroll).not.toHaveBeenCalled();
+        expect(mocks.toast).not.toHaveBeenCalledWith('webdavConnectionSuccess', { type: 'success' });
+    });
+
+    it('aborts testConnection handling when container detaches before response resolves', async () => {
+        let resolveTest;
+        mocks.testConnection.mockImplementationOnce(() => new Promise((resolve) => { resolveTest = resolve; }));
+
+        const win = {};
+        const container = await renderData(win);
+        fillWebDavForm(container);
+
+        container.querySelector('#webdavTestConnection').click();
+        await flushAsync();
+        container.remove();
+        resolveTest({ success: true });
+        await flushAsync();
+
+        expect(mocks.ensureDir).not.toHaveBeenCalled();
+        expect(mocks.toast).not.toHaveBeenCalled();
     });
 });

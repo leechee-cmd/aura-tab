@@ -45,9 +45,6 @@ const launchpadSearchMethods = {
         if (this._dom.pagesWrapper) {
             this._dom.pagesWrapper.style.display = 'none';
         }
-        if (this._dom.indicator) {
-            this._dom.indicator.style.display = 'none';
-        }
 
         this._ensureSearchResultsContainer();
 
@@ -102,7 +99,7 @@ const launchpadSearchMethods = {
         el.dataset.id = item._id;
         el.tabIndex = 0;
 
-        const iconDiv = createIconElement(item, 'launchpad');
+        const iconDiv = this._getSearchResultIcon(item);
 
         const title = document.createElement('span');
         title.className = 'launchpad-title';
@@ -162,6 +159,28 @@ const launchpadSearchMethods = {
         return el;
     },
 
+    _getSearchResultIcon(item) {
+        if (!this._searchResultIcons) this._searchResultIcons = new Map();
+        const appearanceKey = item.iconAppearance ? JSON.stringify(item.iconAppearance) : '';
+        const key = `${item.icon || ''}:${item.url || ''}:${item.title || ''}:${appearanceKey}`;
+        const cached = this._searchResultIcons.get(item._id);
+        if (cached && cached.key === key) return cached.icon;
+
+        const selectorId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(item._id)
+            : String(item._id).replace(/["\\]/g, '\\$&');
+        const homeItem = this._dom.pagesContainer?.querySelector(`.launchpad-item[data-id="${selectorId}"]`) || null;
+        const homeIcon = homeItem?.querySelector(':scope > .launchpad-icon');
+        const homeImg = homeIcon?.querySelector('img[src]');
+        const isLoadedHomeImg = Boolean(homeImg && homeImg.complete && homeImg.naturalWidth > 0);
+        const icon = isLoadedHomeImg
+            ? homeIcon.cloneNode(true)
+            : createIconElement(item, 'launchpad', false, { pendingFallback: false });
+
+        this._searchResultIcons.set(item._id, { key, icon });
+        return icon;
+    },
+
     _highlightText(text, keywords) {
         if (!text || keywords.length === 0) {
             return escapeHtml(text);
@@ -219,9 +238,6 @@ const launchpadSearchMethods = {
         if (this._dom.pagesWrapper) {
             this._dom.pagesWrapper.style.display = '';
         }
-        if (this._dom.indicator) {
-            this._dom.indicator.style.display = '';
-        }
 
         if (this._dom.searchResults) {
             this._dom.searchResults.style.display = 'none';
@@ -234,6 +250,8 @@ const launchpadSearchMethods = {
         }
         this._state.searchQuery = '';
         this._searchDebounce?.cancel();
+        this._searchResultIcons?.clear?.();
+        this._searchResultIcons = null;
         this._hideSearchResults();
 
         if (this._needsRerenderAfterSearch) {
@@ -264,12 +282,7 @@ const launchpadSearchMethods = {
             return;
         }
 
-        const insertBefore = this._dom.indicator;
-        if (insertBefore?.parentNode === parent) {
-            parent.insertBefore(container, insertBefore);
-        } else {
-            parent.appendChild(container);
-        }
+        parent.appendChild(container);
 
         this._dom.searchResults = container;
     },

@@ -1,11 +1,15 @@
 import { store } from './store.js';
+import { t } from '../../platform/i18n.js';
+import { toast } from '../../shared/toast.js';
 
 const launchpadDragMethods = {
     // ─── Folder merge drag config ─────────────────────────────
-    _FOLDER_MERGE_HOVER_MS_ITEM: 450,    // Hover on regular item to create folder
-    _FOLDER_MERGE_HOVER_MS_FOLDER: 250,  // Hover on existing folder to add into
-    _FOLDER_CENTER_RATIO_ITEM: 0.6,      // Center zone ratio for regular items
-    _FOLDER_CENTER_RATIO_FOLDER: 0.7,    // Center zone ratio for existing folders
+    _SORT_SWAP_DELAY_MS: 120,             // Buffer when entering an icon column so merges aren't dodged
+    _FOLDER_MERGE_INTENT_MS_ITEM: 90,     // Silent lock before showing tray on regular items
+    _FOLDER_MERGE_HOVER_MS_ITEM: 360,     // Total dwell time to confirm creating a folder
+    _FOLDER_MERGE_HOVER_MS_FOLDER: 220,   // Total dwell time to confirm adding into a folder
+    _FOLDER_MERGE_ITEM_INSET_RATIO: 0.16, // Center 68% of icon box for regular items
+    _FOLDER_MERGE_FOLDER_OUTSET_PX: 4,    // Slightly generous hit zone for existing folders
 
     async _initSortables() {
         if (this._state.isDestroyed || !this._state.isOpen) return;
@@ -29,17 +33,11 @@ const launchpadDragMethods = {
     },
 
     _createSortableConfig() {
-        const maxItemsPerPage = this._config.PAGINATION.itemsPerPage;
-
         return {
             group: {
                 name: 'launchpad',
                 pull: true,
-                put: (to, from) => {
-                    if (to.el === from.el) return true;
-                    const currentItems = to.el.querySelectorAll('.launchpad-item').length;
-                    return currentItems < maxItemsPerPage;
-                }
+                put: (to, from) => to.el === from.el
             },
             animation: this._config.SORTABLE.animationMs,
             easing: this._config.SORTABLE.easing,
@@ -56,16 +54,17 @@ const launchpadDragMethods = {
             invertSwap: false,
             preventOnFilter: true,
             emptyInsertThreshold: this._config.SORTABLE.emptyInsertThreshold,
+            scroll: false,
 
             onChoose: (evt) => this._prepareFallbackDragStyles(evt),
             onStart: (evt) => this._handleDragStart(evt),
-            onMove: () => this._handleDragMove(),
+            onMove: (evt, originalEvent) => this._handleDragMove(evt, originalEvent),
             onEnd: (evt) => this._handleDragEnd(evt)
         };
     },
 
     _getGridPageOrder() {
-        const pages = Array.from(this._dom.pagesContainer?.querySelectorAll('.launchpad-page:not(.wrap-clone)') || [])
+        const pages = Array.from(this._dom.pagesContainer?.querySelectorAll('.launchpad-page') || [])
             .map(page => Array.from(page.children)
                 .filter(item => item.classList.contains('launchpad-item'))
                 .map(item => item.dataset.id)
@@ -91,9 +90,7 @@ const launchpadDragMethods = {
 
         this._cancelGridDragPending = true;
         this._cancelGridDragRender = render;
-        this._stopAutoPaging();
-        this._timers.clearTimeout('ghostPage');
-        this._timers.clearTimeout('ghostPageRetry');
+        this._stopAutoScroll();
         this._timers.cancelAnimationFrame('dragStart');
 
         const pointerId = this._gridDragPointerId;
@@ -145,17 +142,10 @@ const launchpadDragMethods = {
         this._cancelGridDragPending = false;
         this._cancelGridDragRender = true;
         this._dragState.reset();
-        this._stopAutoPaging();
-        this._timers.clearTimeout('ghostPage');
-        this._timers.clearTimeout('ghostPageRetry');
-        this._timers.clearTimeout('cleanupGhost');
-        this._ghostPageState = { created: false, pending: false };
-        this._pendingFolderMerge = null;
+        this._stopAutoScroll();
         this._currentDraggedId = null;
-        this._folderMergeHoverTarget = null;
-        this._folderMergeHoverStartTime = 0;
-        this._suppressSortSwap = false;
-        this._clearFolderMergeHover();
+        this._resetSortSwapDelay();
+        this._resetFolderMergeHover();
         this._restoreFallbackDragStyles({ item });
         this._clearDragClasses();
         document.body.classList.remove('launchpad-dragging', 'app-dragging');
@@ -166,7 +156,9 @@ const launchpadDragMethods = {
 
         if (!snapshot) return;
         void store.reorderFromDom(snapshot, { silent: true }).then(() => {
-            if (render && !this._state.isDestroyed && this._state.isOpen) this._rerenderPages();
+            if (render && !this._state.isDestroyed && this._state.isOpen && !this._dragState.isDragging) {
+                this._rerenderPages();
+            }
         }).catch((error) => {
             console.warn('[Launchpad] Failed to restore canceled drag:', error);
         });
@@ -183,15 +175,19 @@ const launchpadDragMethods = {
         this._gridDragPointerId = evt.originalEvent?.pointerId ?? null;
         this._gridDragPointerType = evt.originalEvent?.pointerType || 'mouse';
         this._gridDraggedItem = evt.item || null;
-        this._ghostPageState = { created: false, pending: false };
         this._pendingRerender = false;
+
+        const pointerX = evt.originalEvent?.clientX;
+        const pointerY = evt.originalEvent?.clientY;
+        this._lastPointerPosition = Number.isFinite(pointerX) && Number.isFinite(pointerY)
+            ? { x: pointerX, y: pointerY }
+            : { x: NaN, y: NaN };
 
         // Track dragged item for folder merge detection
         this._currentDraggedId = evt.item?.dataset?.id || null;
-        this._pendingFolderMerge = null;
-        this._folderMergeHoverTarget = null;
-        this._folderMergeHoverStartTime = 0;
-        this._suppressSortSwap = false;
+        this._resetSortSwapDelay();
+        this._resetFolderMergeHover();
+        this._clearFolderMergeHover();
 
         this._prepareFallbackDragStyles(evt);
 
@@ -210,13 +206,103 @@ const launchpadDragMethods = {
             }
         });
 
-        this._startAutoPaging();
+        this._startAutoScroll();
     },
 
-    _handleDragMove() {
+    _resetSortSwapDelay() {
+        this._timers?.clearTimeout?.('sortSwapDelay');
+        this._pendingSwapRelatedId = null;
+        this._pendingSwapReady = false;
+        this._pendingSwapStartedAt = 0;
+    },
+
+    _shouldAllowSortSwap(x, y, relatedEl) {
+        if (!relatedEl || !this._currentDraggedId || !Number.isFinite(x) || !Number.isFinite(y)) {
+            return true;
+        }
+        const draggedItem = store.getItem(this._currentDraggedId);
+        if (!draggedItem || draggedItem.isSystemItem || draggedItem.type === 'folder') {
+            return true;
+        }
+
+        const relatedId = relatedEl.dataset?.id;
+        if (!relatedId || relatedId === this._currentDraggedId) return true;
+        const targetItem = store.getItem(relatedId);
+        if (!targetItem || targetItem.isSystemItem) return true;
+        if (targetItem.type === 'folder' && targetItem.children.length >= store.CONFIG.MAX_FOLDER_CHILDREN) {
+            return true;
+        }
+
+        const iconEl = relatedEl.querySelector?.('.launchpad-icon, .launchpad-folder-icon');
+        const iconRect = iconEl?.getBoundingClientRect?.();
+        if (!iconRect || iconRect.width <= 0 || iconRect.height <= 0) {
+            return true;
+        }
+
+        // Only buffer swaps while aligned with the target icon from above/rim;
+        // side gaps and title/below-icon positions swap immediately.
+        const inIconApproach = (
+            x >= iconRect.left - 2 &&
+            x <= iconRect.right + 2 &&
+            y <= iconRect.bottom + 2
+        );
+        if (!inIconApproach) {
+            if (this._pendingSwapRelatedId === relatedId) this._resetSortSwapDelay();
+            return true;
+        }
+
+        if (this._pendingSwapRelatedId === relatedId) {
+            if (this._pendingSwapReady || (Date.now() - this._pendingSwapStartedAt >= this._SORT_SWAP_DELAY_MS)) {
+                return true;
+            }
+            return false;
+        }
+
+        this._resetSortSwapDelay();
+        this._pendingSwapRelatedId = relatedId;
+        this._pendingSwapReady = false;
+        this._pendingSwapStartedAt = Date.now();
+        this._timers.setTimeout('sortSwapDelay', () => {
+            if (this._state.isDestroyed || !this._dragState.isDragging) return;
+            if (this._pendingSwapRelatedId !== relatedId) return;
+            this._pendingSwapReady = true;
+            if (this._suppressSortSwap || !this._gridDraggedItem?.isConnected || !relatedEl?.isConnected) return;
+            const { x: lastX, y: lastY } = this._lastPointerPosition || {};
+            if (!Number.isFinite(lastX) || !Number.isFinite(lastY)) return;
+            // Re-poke Sortable once so holding still past the 120ms buffer still completes the swap
+            const moveEvt = typeof PointerEvent === 'function'
+                ? new PointerEvent('pointermove', {
+                    bubbles: true,
+                    cancelable: true,
+                    clientX: lastX,
+                    clientY: lastY,
+                    pointerId: Number.isFinite(this._gridDragPointerId) ? this._gridDragPointerId : 1,
+                    pointerType: this._gridDragPointerType || 'mouse'
+                })
+                : new MouseEvent('pointermove', { bubbles: true, cancelable: true, clientX: lastX, clientY: lastY });
+            this._isDispatchingSyntheticMove = true;
+            try {
+                document.dispatchEvent(moveEvt);
+            } finally {
+                this._isDispatchingSyntheticMove = false;
+            }
+        }, this._SORT_SWAP_DELAY_MS);
+        return false;
+    },
+
+    _handleDragMove(evt, originalEvent) {
         if (this._state.isDestroyed) return true;
-        this._checkGhostPageTrigger();
+        const clientX = originalEvent?.clientX ?? evt?.originalEvent?.clientX;
+        const clientY = originalEvent?.clientY ?? evt?.originalEvent?.clientY;
+        if (Number.isFinite(clientX) && Number.isFinite(clientY)) {
+            this._lastPointerPosition = { x: clientX, y: clientY };
+        }
+        const { x, y } = this._lastPointerPosition;
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+            this._detectFolderDropTarget(x, y);
+        }
         if (this._suppressSortSwap) return false;
+        if (evt?.related && !this._shouldAllowSortSwap(x, y, evt.related)) return false;
         return true;
     },
 
@@ -235,32 +321,51 @@ const launchpadDragMethods = {
             this._suppressPostDragClick = false;
         }, 180);
 
-        this._stopAutoPaging();
-        this._timers.clearTimeout('ghostPage');
-        this._timers.clearTimeout('ghostPageRetry');
+        this._stopAutoScroll();
 
-        // Clear folder merge visual state
-        this._clearFolderMergeHover();
+        // Capture merge target before resetting tracking; keep confirmed tray visible until merge commits
         const mergeTarget = this._pendingFolderMerge;
+        this._timers.clearTimeout('folderMergeIntent');
+        this._timers.clearTimeout('folderMergeHover');
+        this._resetSortSwapDelay();
+        document.body.classList.remove('folder-merge-ready');
         this._pendingFolderMerge = null;
         this._currentDraggedId = null;
         this._folderMergeHoverTarget = null;
+        this._folderMergeTargetEl = null;
+        this._folderMergeTargetRect = null;
+        this._folderMergeScrollTop = 0;
+        this._folderMergeTargetIsFolder = false;
+        this._folderMergePhase = 'idle';
         this._folderMergeHoverStartTime = 0;
+        this._lastGapMoveAt = 0;
         this._suppressSortSwap = false;
+        if (!mergeTarget) {
+            this._clearFolderMergeHover();
+        }
 
         // If a folder merge was confirmed, execute it instead of normal reorder
         if (mergeTarget) {
             const { draggedId, targetId } = mergeTarget;
 
             this._timers.requestAnimationFrame('dragEndPhase1', () => {
-                if (this._state.isDestroyed || !this._state.isOpen) return;
+                if (this._state.isDestroyed || !this._state.isOpen) {
+                    if (!this._dragState.isDragging) this._clearFolderMergeHover();
+                    return;
+                }
 
-                store.mergeItemsIntoFolder(draggedId, targetId).then(() => {
-                    if (this._state.isDestroyed || !this._state.isOpen) return;
-                    this._rerenderPages();
+                store.mergeItemsIntoFolder(draggedId, targetId).then((result) => {
+                    if (!this._dragState.isDragging) this._clearFolderMergeHover();
+                    if (this._state.isDestroyed || !this._state.isOpen || this._dragState.isDragging) return;
+                    if (result) {
+                        this._enterArrangeMode();
+                    } else {
+                        toast(t('toastFolderMergeFailed'));
+                        this._rerenderPages();
+                    }
 
                     this._timers.requestAnimationFrame('dragEndPhase2', () => {
-                        if (this._state.isDestroyed || !this._state.isOpen) return;
+                        if (this._state.isDestroyed || !this._state.isOpen || this._dragState.isDragging) return;
                         document.body.classList.remove('launchpad-dragging');
                         document.body.classList.remove('app-dragging');
                         this._dom.container?.classList.remove('launchpad-dragging');
@@ -269,14 +374,17 @@ const launchpadDragMethods = {
                     });
                 }).catch((err) => {
                     console.warn('[Launchpad] Folder merge failed:', err);
+                    if (!this._dragState.isDragging) this._clearFolderMergeHover();
+                    if (this._state.isDestroyed || !this._state.isOpen || this._dragState.isDragging) return;
+                    toast(t('toastFolderMergeFailed'));
                     this._rerenderPages();
+                    document.body.classList.remove('launchpad-dragging');
+                    document.body.classList.remove('app-dragging');
+                    this._dom.container?.classList.remove('launchpad-dragging');
+                    this._clearDragClasses();
+                    this._cleanupLingeringFallback();
                 });
             });
-
-            this._ghostPageState.pending = false;
-            this._timers.setTimeout('cleanupGhost', () => {
-                this._ghostPageState.created = false;
-            }, this._config.MOTION.postDragCleanupMs);
 
             this._restoreFallbackDragStyles(evt);
             return;
@@ -297,19 +405,10 @@ const launchpadDragMethods = {
                     document.body.classList.remove('app-dragging');
                     this._dom.container?.classList.remove('launchpad-dragging');
                     this._clearDragClasses();
-
                     this._cleanupLingeringFallback();
-                    this._cleanupAllEmptyPages();
-                    this._renderIndicator();
-                    this._updatePageDataAttributes();
                 });
             });
         });
-
-        this._ghostPageState.pending = false;
-        this._timers.setTimeout('cleanupGhost', () => {
-            this._ghostPageState.created = false;
-        }, this._config.MOTION.postDragCleanupMs);
 
         this._restoreFallbackDragStyles(evt);
     },
@@ -398,35 +497,6 @@ const launchpadDragMethods = {
         this._dragStyleBackup = null;
     },
 
-    _cleanupAllEmptyPages() {
-        if (this._state.isDestroyed || !this._dom.pagesContainer) return;
-
-        const pages = Array.from(this._dom.pagesContainer.querySelectorAll('.launchpad-page'));
-        const pageCount = pages.length;
-
-        let pagesRemoved = false;
-        for (let i = pageCount - 1; i > 0; i--) {
-            const pageEl = pages[i];
-            const items = pageEl.querySelectorAll('.launchpad-item');
-
-            if (items.length === 0) {
-                try {
-                    this._gridSortableManager.destroyForPage(pageEl);
-                } catch {
-                }
-                pageEl.remove();
-                pagesRemoved = true;
-            }
-        }
-
-        if (pagesRemoved) {
-            const remainingPages = this._dom.pagesContainer.querySelectorAll('.launchpad-page').length;
-            if (this._state.currentPage >= remainingPages) {
-                this._goToPage(Math.max(0, remainingPages - 1), { animate: false });
-            }
-        }
-    },
-
     _clearDragClasses() {
         if (!this._dom.pagesContainer) return;
 
@@ -443,47 +513,11 @@ const launchpadDragMethods = {
     async _syncOrderFromDom({ silent = false } = {}) {
         if (!this._dom.pagesContainer || this._state.isDestroyed) return;
 
-        const domPages = Array.from(this._dom.pagesContainer.querySelectorAll('.launchpad-page'));
+        const ids = Array.from(this._dom.pagesContainer.querySelectorAll('.launchpad-item'))
+            .map((item) => item.dataset.id)
+            .filter(Boolean);
 
-        const newPages = domPages.map((pageEl) => {
-            return Array.from(pageEl.querySelectorAll('.launchpad-item'))
-                .map((item) => item.dataset.id)
-                .filter(Boolean);
-        });
-
-        const cleanedPages = [];
-        let lastNonEmptyIndex = -1;
-
-        for (let i = 0; i < newPages.length; i++) {
-            if (newPages[i].length > 0) {
-                lastNonEmptyIndex = i;
-            }
-        }
-
-        for (let i = 0; i <= lastNonEmptyIndex; i++) {
-            cleanedPages.push(newPages[i] || []);
-        }
-
-        if (newPages.length > 0 && newPages[newPages.length - 1].length === 0) {
-            if (cleanedPages.length < newPages.length) {
-                cleanedPages.push([]);
-            }
-        }
-
-        if (cleanedPages.length === 0) {
-            cleanedPages.push([]);
-        }
-
-        await store.reorderFromDom(cleanedPages, { silent });
-    },
-
-    _updatePageDataAttributes() {
-        if (!this._dom.pagesContainer) return;
-
-        const pages = this._dom.pagesContainer.querySelectorAll('.launchpad-page');
-        pages.forEach((page, index) => {
-            page.dataset.page = String(index);
-        });
+        await store.reorderFromDom([ids], { silent });
     },
 
     _cleanupLingeringFallback() {
@@ -495,24 +529,45 @@ const launchpadDragMethods = {
         }
     },
 
-    _startAutoPaging() {
+    _startAutoScroll() {
         if (this._state.isDestroyed) return;
-        this._stopAutoPaging();
-        this._autoPageRemover = this._events.add(window, 'pointermove', this._boundHandlers.pointerMove, { passive: true });
+        this._stopAutoScroll();
+        this._autoScrollRemover = this._events.add(window, 'pointermove', this._boundHandlers.pointerMove, { passive: true });
     },
 
-    _stopAutoPaging() {
-        if (this._autoPageRemover) {
-            this._autoPageRemover();
-            this._autoPageRemover = null;
+    _stopAutoScroll() {
+        if (this._autoScrollRemover) {
+            this._autoScrollRemover();
+            this._autoScrollRemover = null;
         }
-        this._timers.clearTimeout('autoPage');
-        this._autoPageDirection = null;
+        this._timers.cancelAnimationFrame('autoScroll');
+        this._autoScrollVelocity = 0;
+    },
+
+    _tickAutoScroll() {
+        const wrapper = this._dom.pagesWrapper;
+        if (this._state.isDestroyed || !this._dragState.isDragging || !wrapper || !this._autoScrollVelocity) {
+            this._autoScrollVelocity = 0;
+            return;
+        }
+        const prev = wrapper.scrollTop;
+        wrapper.scrollTop += this._autoScrollVelocity;
+        if (wrapper.scrollTop !== prev) {
+            const { x, y } = this._lastPointerPosition;
+            if (Number.isFinite(x) && Number.isFinite(y)) {
+                this._detectFolderDropTarget(x, y);
+                if (!this._suppressSortSwap) {
+                    this._tryInsertGhostInEmptyGap(x, y);
+                }
+            }
+        }
+        this._timers.requestAnimationFrame('autoScroll', () => this._tickAutoScroll());
     },
 
     _handlePointerMove(e) {
+        if (this._isDispatchingSyntheticMove) return;
         if (this._state.isDestroyed || !this._dragState.isDragging) {
-            this._timers.clearTimeout('autoPage');
+            this._stopAutoScroll();
             return;
         }
 
@@ -521,138 +576,203 @@ const launchpadDragMethods = {
 
         // Detect folder merge target
         this._detectFolderDropTarget(clientX, clientY);
-
-        const width = window.innerWidth;
-        let direction = null;
-
-        if (clientX <= this._config.AUTO_PAGE_EDGE) {
-            direction = -1;
-        } else if (clientX >= width - this._config.AUTO_PAGE_EDGE) {
-            direction = 1;
+        // CSS Grid cells are wider than the icon box, so SortableJS misses the empty gap between icons
+        if (!this._suppressSortSwap) {
+            this._tryInsertGhostInEmptyGap(clientX, clientY);
         }
 
-        if (direction === null) {
-            this._timers.clearTimeout('autoPage');
-            this._autoPageDirection = null;
-            return;
-        }
-
-        if (direction !== this._autoPageDirection) {
-            this._timers.clearTimeout('autoPage');
-            this._autoPageDirection = direction;
-
-            this._timers.setTimeout('autoPage', () => {
-                this._autoPageDirection = null;
-
-                const targetPage = this._state.currentPage + direction;
-
-                if (direction === 1 && targetPage >= store.getPageCount()) {
-                    this._requestGhostPage();
-                } else {
-                    this._goToPage(targetPage);
-                }
-            }, this._config.AUTO_PAGE_DELAY);
-        }
-    },
-
-    _checkGhostPageTrigger() {
-        if (this._state.isDestroyed || this._ghostPageState.created) return;
-
-        const clientX = this._lastPointerPosition.x;
-        const width = window.innerWidth;
-        const isLastPage = this._state.currentPage === store.getPageCount() - 1;
-
-        if (!isLastPage || !Number.isFinite(clientX) || clientX < width - this._config.AUTO_PAGE_EDGE) {
-            this._timers.clearTimeout('ghostPage');
-            this._ghostPageState.pending = false;
-            return;
-        }
-
-        this._requestGhostPage();
-    },
-
-    _requestGhostPage() {
-        if (this._state.isDestroyed || this._ghostPageState.created || this._ghostPageState.pending) {
-            return;
-        }
-
-        this._ghostPageState.pending = true;
-
-        if (!this._timers.hasTimeout('ghostPage')) {
-            this._timers.setTimeout('ghostPage', () => {
-                this._createGhostPage();
-            }, this._config.GHOST_PAGE_DELAY);
-        }
-    },
-
-    _createGhostPage() {
-        if (this._state.isDestroyed || this._ghostPageState.created || !this._dom.pagesContainer) {
-            this._ghostPageState.pending = false;
-            return;
-        }
-
-        if (!this._gridSortableManager.isReady) {
-            this._timers.setTimeout('ghostPageRetry', () => {
-                if (this._gridSortableManager.isReady) {
-                    this._createGhostPage();
-                } else {
-                    this._ghostPageState.pending = false;
-                }
-            }, this._config.GHOST_PAGE_RETRY_DELAY);
-            return;
-        }
-
-        this._ghostPageState.created = true;
-        this._ghostPageState.pending = false;
-        this._timers.clearTimeout('ghostPage');
-        this._timers.clearTimeout('ghostPageRetry');
-
-        const newPageIndex = store.addPage();
-
-        const newPage = document.createElement('div');
-        newPage.className = 'launchpad-page';
-        newPage.dataset.page = String(newPageIndex);
-        this._dom.pagesContainer.appendChild(newPage);
-
-        this._initSortableForPage(newPage);
-
-        this._renderIndicator();
-        this._goToPage(newPageIndex);
-    },
-
-    _cleanupEmptyGhostPage() {
-        try {
-            const pageCount = store.getPageCount();
-            const lastPage = store.getPage(pageCount - 1);
-            if (pageCount > 1 && Array.isArray(lastPage) && lastPage.length === 0) {
-                void store.removePage(pageCount - 1, { silent: true }).catch(() => { });
+        const wrapper = this._dom.pagesWrapper;
+        const rect = wrapper?.getBoundingClientRect?.();
+        const edge = 64;
+        let velocity = 0;
+        if (rect && rect.height > 0) {
+            if (clientY < rect.top + edge) {
+                const factor = Math.max(0.2, Math.min(1, (rect.top + edge - clientY) / edge));
+                velocity = -Math.round(14 * factor);
+            } else if (clientY > rect.bottom - edge) {
+                const factor = Math.max(0.2, Math.min(1, (clientY - (rect.bottom - edge)) / edge));
+                velocity = Math.round(14 * factor);
             }
-        } catch {
+        }
+
+        if (velocity === 0) {
+            this._autoScrollVelocity = 0;
+            this._timers.cancelAnimationFrame('autoScroll');
+            return;
+        }
+
+        const wasScrolling = this._autoScrollVelocity !== 0;
+        this._autoScrollVelocity = velocity;
+        if (!wasScrolling) {
+            this._timers.requestAnimationFrame('autoScroll', () => this._tickAutoScroll());
         }
     },
 
     // ─── Folder merge hover detection ────────────────────────
 
+    _tryInsertGhostInEmptyGap(x, y) {
+        if (this._state.isDestroyed || !this._dragState.isDragging || !Number.isFinite(x) || !Number.isFinite(y)) {
+            return false;
+        }
+        const now = Date.now();
+        if (this._lastGapMoveAt && now - this._lastGapMoveAt < 140) return false;
+
+        const pagesContainer = this._dom.pagesContainer;
+        const activePage = pagesContainer?.querySelector('.launchpad-page.active')
+            || pagesContainer?.querySelector('.launchpad-page');
+        if (!activePage) return false;
+
+        const ghost = pagesContainer.querySelector('.launchpad-item.sortable-ghost');
+        if (!ghost || ghost.parentNode !== activePage) return false;
+
+        // Only handle genuine empty gaps — if pointer is directly over a real item, let Sortable/merge own it
+        const elements = document.elementsFromPoint(x, y);
+        for (const el of elements) {
+            if (el.closest?.('.sortable-fallback, .sortable-ghost')) continue;
+            if (el.closest?.('.launchpad-item')) return false;
+        }
+
+        const pageRect = activePage.getBoundingClientRect?.();
+        if (pageRect && pageRect.width > 0 && (x < pageRect.left || x > pageRect.right || y < pageRect.top || y > pageRect.bottom)) {
+            return false;
+        }
+
+        const items = Array.from(activePage.children).filter(
+            (el) => el.classList.contains('launchpad-item') && el !== ghost && !el.classList.contains('sortable-fallback')
+        );
+        if (items.length === 0) return false;
+
+        // Group items sharing the pointer's visual row
+        const rowTolerance = 18;
+        const rowItems = items
+            .map((el) => ({ el, rect: el.getBoundingClientRect() }))
+            .filter(({ rect }) => rect.width > 0 && rect.height > 0 && y >= rect.top - rowTolerance && y <= rect.bottom + rowTolerance)
+            .sort((a, b) => a.rect.left - b.rect.left);
+        if (rowItems.length === 0) return false;
+
+        let insertBeforeEl = null;
+        for (const { el, rect } of rowItems) {
+            const centerX = rect.left + rect.width / 2;
+            if (x < centerX) {
+                insertBeforeEl = el;
+                break;
+            }
+        }
+        if (!insertBeforeEl) {
+            // Pointer is past the rightmost icon in this row: place right after it
+            const lastInRow = rowItems[rowItems.length - 1].el;
+            insertBeforeEl = lastInRow.nextElementSibling;
+        }
+
+        if (insertBeforeEl === ghost || insertBeforeEl === ghost.nextElementSibling) {
+            return false;
+        }
+
+        const beforeRects = new Map();
+        const animate = !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+        if (animate) {
+            for (const el of items) {
+                if (typeof el.animate !== 'function') continue;
+                beforeRects.set(el, el.getBoundingClientRect());
+            }
+        }
+
+        activePage.insertBefore(ghost, insertBeforeEl || null);
+        this._lastGapMoveAt = now;
+
+        if (animate && beforeRects.size > 0) {
+            const duration = this._config?.SORTABLE?.animationMs || 260;
+            const easing = this._config?.SORTABLE?.easing || 'cubic-bezier(0.25, 1, 0.5, 1)';
+            for (const [el, first] of beforeRects.entries()) {
+                const last = el.getBoundingClientRect();
+                const dx = first.left - last.left;
+                const dy = first.top - last.top;
+                if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+                    el.animate(
+                        [
+                            { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+                            { transform: 'translate3d(0, 0, 0)' }
+                        ],
+                        { duration, easing }
+                    );
+                }
+            }
+        }
+        return true;
+    },
+
+    _measureUnscaledMergeRect(targetEl) {
+        const iconEl = targetEl?.querySelector?.('.launchpad-icon, .launchpad-folder-icon');
+        const iconRect = iconEl?.getBoundingClientRect?.();
+        const rect = iconRect && iconRect.width > 0 && iconRect.height > 0
+            ? iconRect
+            : targetEl.getBoundingClientRect();
+        return {
+            left: rect.left,
+            right: rect.right,
+            top: rect.top,
+            bottom: rect.bottom,
+            width: rect.width,
+            height: rect.height
+        };
+    },
+
+    _isPointInMergeRect(x, y, rect, isTargetFolder) {
+        if (!rect) return false;
+        if (isTargetFolder) {
+            const pad = this._FOLDER_MERGE_FOLDER_OUTSET_PX;
+            return x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
+        }
+        const insetX = rect.width * this._FOLDER_MERGE_ITEM_INSET_RATIO;
+        const insetY = rect.height * this._FOLDER_MERGE_ITEM_INSET_RATIO;
+        return (
+            x >= rect.left + insetX &&
+            x <= rect.right - insetX &&
+            y >= rect.top + insetY &&
+            y <= rect.bottom - insetY
+        );
+    },
+
     /**
      * Detect whether the dragged item is hovering over a valid merge target.
-     * Uses elementsFromPoint to look through the drag fallback overlay.
+     * Caches the unscaled icon rect on entry so CSS hover scaling never oscillates the hit zone.
      */
     _detectFolderDropTarget(x, y) {
-        if (!this._currentDraggedId) return;
-
-        // System items and folders cannot be dragged into another folder
-        const draggedItem = store.getItem(this._currentDraggedId);
-        if (!draggedItem || draggedItem.isSystemItem) {
+        if (!this._currentDraggedId) {
             this._resetFolderMergeHover();
             return;
         }
 
-        // Find the target element beneath the pointer (skip fallback/ghost)
+        // System items and folders cannot be dragged into another folder
+        const draggedItem = store.getItem(this._currentDraggedId);
+        if (!draggedItem || draggedItem.isSystemItem || draggedItem.type === 'folder') {
+            this._resetFolderMergeHover();
+            return;
+        }
+
+        // Stay locked onto the active target using its frozen unscaled rect until the pointer exits
+        // or the container scrolls. Rejected targets always re-hit-test so sorting them away clears the state.
+        const currentScrollTop = this._dom.pagesWrapper?.scrollTop ?? 0;
+        if (
+            this._folderMergeHoverTarget &&
+            this._folderMergePhase !== 'rejected' &&
+            this._folderMergeTargetEl?.isConnected &&
+            this._folderMergeTargetRect &&
+            this._folderMergeScrollTop === currentScrollTop
+        ) {
+            if (this._isPointInMergeRect(x, y, this._folderMergeTargetRect, this._folderMergeTargetIsFolder)) {
+                return;
+            }
+            this._resetFolderMergeHover();
+        } else if (this._folderMergeHoverTarget) {
+            this._resetFolderMergeHover();
+        }
+
+        // Find the target element beneath the pointer (skip fallback/ghost and their descendants)
         const elements = document.elementsFromPoint(x, y);
         let targetEl = null;
         for (const el of elements) {
-            if (el.classList.contains('sortable-fallback')) continue;
-            if (el.classList.contains('sortable-ghost')) continue;
+            if (el.closest?.('.sortable-fallback, .sortable-ghost')) continue;
             const itemEl = el.closest('.launchpad-item');
             if (itemEl && itemEl.dataset.id && itemEl.dataset.id !== this._currentDraggedId) {
                 targetEl = itemEl;
@@ -667,109 +787,103 @@ const launchpadDragMethods = {
 
         const targetId = targetEl.dataset.id;
         const targetItem = store.getItem(targetId);
-        if (!targetItem) {
+        if (!targetItem || targetItem.isSystemItem) {
             this._resetFolderMergeHover();
             return;
         }
 
-        // System items cannot be merge targets
-        if (targetItem.isSystemItem) {
-            this._resetFolderMergeHover();
-            return;
-        }
-
-        // Folder-into-folder is not allowed
-        if (draggedItem.type === 'folder' && targetItem.type === 'folder') {
-            this._resetFolderMergeHover();
-            return;
-        }
-
-        // Dragging a folder onto a regular item is not allowed
-        if (draggedItem.type === 'folder') {
-            this._resetFolderMergeHover();
-            return;
-        }
-
-        // Determine hover duration threshold and center zone ratio
         const isTargetFolder = targetItem.type === 'folder';
-
-        // Reject merge if target folder is at capacity
-        if (isTargetFolder && targetItem.children.length >= store.CONFIG.MAX_FOLDER_CHILDREN) {
-            if (this._folderMergeHoverTarget !== targetId) {
-                this._resetFolderMergeHover();
-                this._folderMergeHoverTarget = targetId;
-                targetEl.classList.add('folder-merge-rejected');
-            }
-            this._suppressSortSwap = true;
+        const rect = this._measureUnscaledMergeRect(targetEl);
+        if (!this._isPointInMergeRect(x, y, rect, isTargetFolder)) {
+            this._resetFolderMergeHover();
             return;
         }
 
-        const threshold = isTargetFolder
+        // Reject merge if target folder is at capacity (never freeze normal sorting)
+        if (isTargetFolder && targetItem.children.length >= store.CONFIG.MAX_FOLDER_CHILDREN) {
+            this._folderMergeHoverTarget = targetId;
+            this._folderMergeTargetEl = targetEl;
+            this._folderMergeTargetRect = rect;
+            this._folderMergeScrollTop = currentScrollTop;
+            this._folderMergeTargetIsFolder = true;
+            this._folderMergePhase = 'rejected';
+            this._suppressSortSwap = false;
+            targetEl.classList.add('folder-merge-rejected');
+            return;
+        }
+
+        const intentDelay = isTargetFolder ? 0 : this._FOLDER_MERGE_INTENT_MS_ITEM;
+        const totalThreshold = isTargetFolder
             ? this._FOLDER_MERGE_HOVER_MS_FOLDER
             : this._FOLDER_MERGE_HOVER_MS_ITEM;
-        const centerRatio = isTargetFolder
-            ? this._FOLDER_CENTER_RATIO_FOLDER
-            : this._FOLDER_CENTER_RATIO_ITEM;
+        const chargeMs = Math.max(0, totalThreshold - intentDelay);
 
-        // Check if pointer is within the center zone of the target icon
-        const iconEl = targetEl.querySelector('.launchpad-icon, .launchpad-folder-icon') || targetEl;
-        const rect = iconEl.getBoundingClientRect();
-        const marginX = rect.width * (1 - centerRatio) / 2;
-        const marginY = rect.height * (1 - centerRatio) / 2;
-        const inCenter = (
-            x > rect.left + marginX && x < rect.right - marginX &&
-            y > rect.top + marginY && y < rect.bottom - marginY
-        );
-
-        if (!inCenter) {
-            // Pointer in edge zone — allow normal sorting
-            this._resetFolderMergeHover();
-            this._suppressSortSwap = false;
-            return;
-        }
-
-        // Pointer in center zone — suppress sort swaps to keep target stable
+        this._folderMergeHoverTarget = targetId;
+        this._folderMergeTargetEl = targetEl;
+        this._folderMergeTargetRect = rect;
+        this._folderMergeScrollTop = currentScrollTop;
+        this._folderMergeTargetIsFolder = isTargetFolder;
+        this._folderMergeHoverStartTime = Date.now();
         this._suppressSortSwap = true;
 
-        // Same target — check if threshold exceeded
-        if (this._folderMergeHoverTarget === targetId) {
-            const elapsed = Date.now() - this._folderMergeHoverStartTime;
-            if (elapsed >= threshold && !this._pendingFolderMerge) {
+        const enterCharging = () => {
+            if (this._state.isDestroyed || !this._dragState.isDragging) return;
+            if (this._folderMergeHoverTarget !== targetId) return;
+
+            this._folderMergePhase = 'charging';
+            targetEl.style.setProperty('--folder-merge-ms', `${chargeMs}ms`);
+            targetEl.classList.add('folder-merge-hover');
+            this._timers.setTimeout('folderMergeHover', () => {
+                if (this._state.isDestroyed || !this._dragState.isDragging) return;
+                if (this._folderMergeHoverTarget !== targetId || this._pendingFolderMerge) return;
+                this._folderMergePhase = 'confirmed';
                 this._pendingFolderMerge = {
                     draggedId: this._currentDraggedId,
                     targetId
                 };
                 targetEl.classList.add('folder-merge-confirmed');
-            }
-            return;
-        }
+                document.body.classList.add('folder-merge-ready');
+            }, chargeMs);
+        };
 
-        // New target — reset and start tracking
-        this._resetFolderMergeHover();
-        this._folderMergeHoverTarget = targetId;
-        this._folderMergeHoverStartTime = Date.now();
-        targetEl.classList.add('folder-merge-hover');
+        if (intentDelay > 0) {
+            this._folderMergePhase = 'intent';
+            this._timers.setTimeout('folderMergeIntent', enterCharging, intentDelay);
+        } else {
+            enterCharging();
+        }
     },
 
     /**
-     * Reset folder merge hover state without clearing pending merge
+     * Reset folder merge hover state and cancel any un-dropped pending merge
      */
     _resetFolderMergeHover() {
-        if (this._folderMergeHoverTarget) {
-            this._clearFolderMergeHover();
-            this._folderMergeHoverTarget = null;
-            this._folderMergeHoverStartTime = 0;
-            this._suppressSortSwap = false;
-        }
+        this._timers.clearTimeout('folderMergeIntent');
+        this._timers.clearTimeout('folderMergeHover');
+        this._pendingFolderMerge = null;
+        this._folderMergeHoverTarget = null;
+        this._folderMergeTargetEl = null;
+        this._folderMergeTargetRect = null;
+        this._folderMergeScrollTop = 0;
+        this._folderMergeTargetIsFolder = false;
+        this._folderMergePhase = 'idle';
+        this._folderMergeHoverStartTime = 0;
+        this._lastGapMoveAt = 0;
+        this._suppressSortSwap = false;
+        this._clearFolderMergeHover();
     },
 
     /**
      * Remove all folder-merge visual classes from DOM
      */
     _clearFolderMergeHover() {
+        this._timers.clearTimeout('folderMergeIntent');
+        this._timers.clearTimeout('folderMergeHover');
+        document.body.classList.remove('folder-merge-ready');
         const hovers = document.querySelectorAll('.folder-merge-hover, .folder-merge-confirmed, .folder-merge-rejected');
         for (const el of hovers) {
             el.classList.remove('folder-merge-hover', 'folder-merge-confirmed', 'folder-merge-rejected');
+            el.style.removeProperty('--folder-merge-ms');
         }
     }
 };

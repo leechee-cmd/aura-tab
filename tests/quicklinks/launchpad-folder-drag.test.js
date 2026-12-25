@@ -77,9 +77,6 @@ function mountLaunchpadDom() {
     const pages = document.createElement('div');
     pages.id = 'launchpadPages';
 
-    const indicator = document.createElement('div');
-    indicator.id = 'launchpadIndicator';
-
     const searchInput = document.createElement('input');
     searchInput.id = 'launchpadSearchInput';
 
@@ -90,7 +87,6 @@ function mountLaunchpadDom() {
     container.appendChild(searchInput);
     container.appendChild(searchResults);
     container.appendChild(pagesWrapper);
-    container.appendChild(indicator);
     overlay.appendChild(container);
 
     document.body.appendChild(overlay);
@@ -444,6 +440,308 @@ describe('Launchpad folder drag', () => {
         sourceInst.config.onEnd(evt);
         expect(await waitFor(() => !launchpad._isFolderDragActive(folder._id))).toBe(true);
 
+        launchpad.close();
+        launchpad.destroy?.();
+        store.destroy?.();
+        cleanup();
+    });
+
+    it('keeps dock pins when adding items to folders, places merged folders at target slot, and auto-dissolves at one child', async () => {
+        setStorageData({
+            storageVersion: 4,
+            quicklinksItems: [],
+            quicklinksDockPins: []
+        }, 'sync');
+
+        const { store } = await freshModules();
+        await store.init();
+        const first = await store.addItem({ title: 'First', url: 'https://first.example' });
+        const second = await store.addItem({ title: 'Second', url: 'https://second.example' });
+        const third = await store.addItem({ title: 'Third', url: 'https://third.example' });
+        const fourth = await store.addItem({ title: 'Fourth', url: 'https://fourth.example' });
+        await store.pinToDock(first._id);
+        await store.pinToDock(third._id);
+
+        // Dragging an earlier item onto a later item replaces the target's exact slot (no off-by-one drift)
+        const folder = await store.mergeItemsIntoFolder(first._id, second._id);
+        expect(folder).toBeTruthy();
+        const nonSystemIds = () => store.getPage(0).filter((item) => !item.isSystemItem).map((item) => item._id);
+        expect(nonSystemIds()).toEqual([folder._id, third._id, fourth._id]);
+        expect(store.isPinned(first._id)).toBe(true);
+
+        // Adding another pinned item to an existing folder preserves its Dock pin
+        expect(await store.addToFolder(folder._id, third._id)).toBe(true);
+        expect(store.isPinned(third._id)).toBe(true);
+        expect(store.getItem(folder._id).children).toEqual([second._id, first._id, third._id]);
+
+        // Removing down to 2 children keeps the folder
+        expect(await store.removeFromFolder(folder._id, third._id)).toBe(true);
+        expect(store.getItem(folder._id)?.children).toEqual([second._id, first._id]);
+
+        // Removing one more leaves 1 child → auto-dissolves folder, keeping remaining item at folder slot
+        expect(await store.removeFromFolder(folder._id, first._id)).toBe(true);
+        expect(store.getItem(folder._id)).toBeNull();
+        expect(nonSystemIds()).toEqual([second._id, first._id, third._id, fourth._id]);
+
+        // Deleting a child that leaves 1 child also auto-dissolves and keeps the survivor's Dock pin
+        const folder2 = await store.mergeItemsIntoFolder(second._id, first._id);
+        expect(await store.deleteItem(second._id)).toBe(true);
+        expect(store.getItem(folder2._id)).toBeNull();
+        expect(store.isPinned(first._id)).toBe(true);
+        expect(store.getPage(0).map((item) => item._id)).toContain(first._id);
+
+        store.destroy?.();
+    });
+
+    it('extracts item and closes folder overlay when released outside folder panel', async () => {
+        setStorageData({
+            storageVersion: 4,
+            quicklinksItems: [],
+            quicklinksDockPins: []
+        }, 'sync');
+
+        const { cleanup } = mountLaunchpadDom();
+        const { store, launchpad } = await freshModules();
+        await store.init();
+        const folder = await createFolderWithChildren(store, 3);
+        const [firstChildId] = folder.children;
+
+        await launchpad.init();
+        await launchpad.open();
+        await launchpad._folderSortableManager.preload();
+
+        launchpad._openFolderOverlay(folder._id);
+        await flushDragLifecycle();
+
+        const overlay = document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folder._id}"]`);
+        const panel = overlay.querySelector('.launchpad-folder-panel');
+        panel.getBoundingClientRect = () => ({ left: 200, right: 800, top: 100, bottom: 500, width: 600, height: 400 });
+
+        const folderInst = sortableInstances.find((instance) =>
+            instance.pageEl.classList.contains('launchpad-folder-content')
+        );
+        expect(folderInst.config.supportPointer).toBe(true);
+        const sourcePage = folderInst.pageEl;
+        const dragItem = sourcePage.querySelector(`.launchpad-item[data-id="${firstChildId}"]`);
+        const evt = { item: dragItem, from: sourcePage, to: sourcePage, originalEvent: { clientX: 400, clientY: 300 } };
+
+        folderInst.config.onStart(evt);
+        launchpad._handleFolderPointerMove({ clientX: 50, clientY: 300 });
+        expect(overlay.classList.contains('is-dragging-outside')).toBe(true);
+
+        folderInst.config.onEnd({ ...evt, originalEvent: { clientX: 50, clientY: 300 } });
+        expect(await waitFor(() => launchpad._state.openFolderId === null)).toBe(true);
+        expect(store.getItem(folder._id).children).not.toContain(firstChildId);
+        expect(store.getPage(0).some((item) => item._id === firstChildId)).toBe(true);
+        expect(overlay.classList.contains('is-dragging-outside')).toBe(false);
+
+        launchpad.close();
+        launchpad.destroy?.();
+        store.destroy?.();
+        cleanup();
+    });
+
+    it('shows reject feedback for a full folder without freezing normal sorting', async () => {
+        setStorageData({
+            storageVersion: 4,
+            quicklinksItems: [],
+            quicklinksDockPins: []
+        }, 'sync');
+
+        const { cleanup } = mountLaunchpadDom();
+        const { store, launchpad } = await freshModules();
+        await store.init();
+        const extra = await store.addItem({ title: 'Extra', url: 'https://extra.example' });
+        const fullFolder = await createFolderWithChildren(store, store.CONFIG.MAX_FOLDER_CHILDREN);
+
+        await launchpad.init();
+        await launchpad.open();
+        await launchpad._gridSortableManager.preload();
+
+        const page = launchpad._dom.pagesContainer.querySelector('.launchpad-page');
+        const sourceEl = page.querySelector(`.launchpad-item[data-id="${extra._id}"]`);
+        const folderEl = page.querySelector(`.launchpad-item[data-id="${fullFolder._id}"]`);
+        folderEl.getBoundingClientRect = () => ({ left: 300, right: 390, top: 200, bottom: 314, width: 90, height: 114 });
+        const originalElementsFromPoint = document.elementsFromPoint;
+        document.elementsFromPoint = vi.fn(() => [folderEl]);
+
+        try {
+            launchpad._handleDragStart({ item: sourceEl, from: page, to: page });
+            launchpad._detectFolderDropTarget(340, 250);
+            expect(folderEl.classList.contains('folder-merge-rejected')).toBe(true);
+            expect(launchpad._suppressSortSwap).toBe(false);
+        } finally {
+            document.elementsFromPoint = originalElementsFromPoint;
+            launchpad.close();
+            launchpad.destroy?.();
+            store.destroy?.();
+            cleanup();
+        }
+    });
+
+    it('reuses untouched item DOM nodes when merging two items into a folder', async () => {
+        setStorageData({
+            storageVersion: 4,
+            quicklinksItems: [],
+            quicklinksDockPins: []
+        }, 'sync');
+
+        const { cleanup } = mountLaunchpadDom();
+        const { store, launchpad } = await freshModules();
+        await store.init();
+        const a = await store.addItem({ title: 'Alpha', url: 'https://alpha.example' });
+        const b = await store.addItem({ title: 'Beta', url: 'https://beta.example' });
+        const c = await store.addItem({ title: 'Gamma', url: 'https://gamma.example' });
+
+        await launchpad.init();
+        await launchpad.open();
+
+        const page = launchpad._dom.pagesContainer.querySelector('.launchpad-page');
+        const untouchedBefore = page.querySelector(`.launchpad-item[data-id="${c._id}"]`);
+        expect(untouchedBefore).toBeTruthy();
+
+        const folder = await store.mergeItemsIntoFolder(a._id, b._id);
+        await flushDragLifecycle();
+
+        const updatedPage = launchpad._dom.pagesContainer.querySelector('.launchpad-page');
+        const untouchedAfter = updatedPage.querySelector(`.launchpad-item[data-id="${c._id}"]`);
+        const folderEl = updatedPage.querySelector(`.launchpad-folder[data-id="${folder._id}"]`);
+        expect(folderEl).toBeTruthy();
+        expect(updatedPage).toBe(page);
+        expect(untouchedAfter).toBe(untouchedBefore);
+
+        launchpad.close();
+        launchpad.destroy?.();
+        store.destroy?.();
+        cleanup();
+    });
+
+    it('runs FLIP transform animation for shifted items on the active page during reflow', async () => {
+        setStorageData({
+            storageVersion: 4,
+            quicklinksItems: [],
+            quicklinksDockPins: []
+        }, 'sync');
+
+        const { cleanup } = mountLaunchpadDom();
+        const { store, launchpad } = await freshModules();
+        await store.init();
+        const a = await store.addItem({ title: 'Alpha', url: 'https://alpha.example' });
+        const b = await store.addItem({ title: 'Beta', url: 'https://beta.example' });
+        const c = await store.addItem({ title: 'Gamma', url: 'https://gamma.example' });
+
+        await launchpad.init();
+        await launchpad.open();
+
+        const page = launchpad._dom.pagesContainer.querySelector('.launchpad-page');
+        const gammaEl = page.querySelector(`.launchpad-item[data-id="${c._id}"]`);
+        const animateSpy = vi.fn(() => ({ cancel: vi.fn() }));
+        let calls = 0;
+        gammaEl.getBoundingClientRect = () => {
+            calls += 1;
+            const left = calls === 1 ? 300 : 200;
+            return { left, top: 100, width: 90, height: 114, right: left + 90, bottom: 214 };
+        };
+        gammaEl.animate = animateSpy;
+
+        await store.mergeItemsIntoFolder(a._id, b._id);
+        await flushDragLifecycle();
+
+        expect(animateSpy).toHaveBeenCalled();
+        const [frames] = animateSpy.mock.calls[0];
+        expect(frames[0].transform).toBe('translate3d(100px, 0px, 0)');
+        expect(frames[1].transform).toBe('translate3d(0, 0, 0)');
+
+        launchpad.close();
+        launchpad.destroy?.();
+        store.destroy?.();
+        cleanup();
+    });
+
+    it('uses centered folder panel bounds for auto-paging and cancels when outside panel', async () => {
+        setStorageData({
+            storageVersion: 4,
+            quicklinksItems: [],
+            quicklinksDockPins: []
+        }, 'sync');
+
+        const { cleanup } = mountLaunchpadDom();
+        const { store, launchpad } = await freshModules();
+        await store.init();
+        const a = await store.addItem({ title: 'Alpha', url: 'https://alpha.example' });
+        const b = await store.addItem({ title: 'Beta', url: 'https://beta.example' });
+        const folder = await store.createFolder('Centered', [a._id, b._id]);
+
+        await launchpad.init();
+        await launchpad.open();
+        launchpad._openFolderOverlay(folder._id);
+        await flushDragLifecycle();
+
+        const overlay = document.querySelector(`.launchpad-folder-overlay[data-folder-id="${folder._id}"]`);
+        const panel = overlay.querySelector('.launchpad-folder-panel');
+        overlay.getBoundingClientRect = () => ({ left: 0, right: 1200, top: 0, bottom: 800, width: 1200, height: 800 });
+        panel.getBoundingClientRect = () => ({ left: 300, right: 900, top: 150, bottom: 650, width: 600, height: 500 });
+
+        launchpad._startFolderAutoPaging(overlay, folder._id);
+
+        // Near panel right edge (880 is within 60px of 900, far from overlay's 1200) -> auto-page triggers
+        launchpad._handleFolderPointerMove({ clientX: 880, clientY: 400 });
+        expect(overlay.classList.contains('is-dragging-outside')).toBe(false);
+        expect(launchpad._folderAutoPageDirection).toBe(1);
+
+        // Outside panel (950 > 900) -> drag-out mode cancels auto-page
+        launchpad._handleFolderPointerMove({ clientX: 950, clientY: 400 });
+        expect(overlay.classList.contains('is-dragging-outside')).toBe(true);
+        expect(launchpad._folderAutoPageDirection).toBeNull();
+
+        launchpad._stopFolderAutoPaging();
+        launchpad.close();
+        launchpad.destroy?.();
+        store.destroy?.();
+        cleanup();
+    });
+
+    it('emits folderChanged when deleting a child leaves >=2 children and closes overlay on dissolve without duplicate refresh', async () => {
+        setStorageData({
+            storageVersion: 4,
+            quicklinksItems: [],
+            quicklinksDockPins: []
+        }, 'sync');
+
+        const { cleanup } = mountLaunchpadDom();
+        const { store, launchpad } = await freshModules();
+        await store.init();
+        const a = await store.addItem({ title: 'Alpha', url: 'https://alpha.example' });
+        const b = await store.addItem({ title: 'Beta', url: 'https://beta.example' });
+        const c = await store.addItem({ title: 'Gamma', url: 'https://gamma.example' });
+        const folder = await store.createFolder('Group', [a._id, b._id, c._id]);
+
+        const events = [];
+        const unsubscribe = store.subscribe((event, data) => events.push({ event, data }));
+
+        await launchpad.init();
+        await launchpad.open();
+        launchpad._openFolderOverlay(folder._id);
+        await flushDragLifecycle();
+
+        const refreshSpy = vi.spyOn(launchpad, '_refreshFolderOverlay');
+        const callbacksA = launchpad._buildFolderChildContextCallbacks(folder._id, a._id, a);
+        await callbacksA.onDelete();
+        await flushDragLifecycle();
+
+        expect(events.some((e) => e.event === 'folderChanged' && e.data?.folderId === folder._id && e.data?.action === 'removeChild')).toBe(true);
+        expect(refreshSpy).toHaveBeenCalledTimes(1);
+        expect(launchpad._state.openFolderId).toBe(folder._id);
+
+        const callbacksB = launchpad._buildFolderChildContextCallbacks(folder._id, b._id, b);
+        await callbacksB.onDelete();
+        await flushDragLifecycle();
+
+        expect(events.some((e) => e.event === 'folderDeleted' && e.data?.folderId === folder._id && e.data?.dissolved === true)).toBe(true);
+        expect(refreshSpy).toHaveBeenCalledTimes(1);
+        expect(launchpad._state.openFolderId).toBeNull();
+
+        unsubscribe();
         launchpad.close();
         launchpad.destroy?.();
         store.destroy?.();

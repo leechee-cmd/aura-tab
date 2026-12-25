@@ -59,15 +59,11 @@ function createMockDOM() {
     const pagesContainer = document.createElement('div');
     pagesContainer.id = 'launchpadPages';
 
-    const indicator = document.createElement('div');
-    indicator.id = 'launchpadIndicator';
-
     const searchInput = document.createElement('input');
     searchInput.id = 'launchpadSearchInput';
 
     container.appendChild(pagesWrapper);
     pagesWrapper.appendChild(pagesContainer);
-    container.appendChild(indicator);
     overlay.appendChild(container);
 
     document.body.appendChild(overlay);
@@ -77,7 +73,6 @@ function createMockDOM() {
         container,
         pagesWrapper,
         pagesContainer,
-        indicator,
         searchInput,
         cleanup: () => {
             overlay.remove();
@@ -459,7 +454,7 @@ describe('AsyncTaskTracker', () => {
 
 describe('Page Navigation Logic', () => {
     /**
-     * Simulate _goToPage normalization logic
+     * Simulate folder page index normalization logic
      */
     function normalizePageIndex(pageIndex, pageCount) {
         if (pageCount <= 0) return null;
@@ -759,6 +754,9 @@ describe('Indicator Synchronization', () => {
 
     beforeEach(() => {
         dom = createMockDOM();
+        dom.indicator = document.createElement('div');
+        dom.indicator.className = 'launchpad-folder-indicator';
+        dom.container.appendChild(dom.indicator);
     });
 
     afterEach(() => {
@@ -766,7 +764,7 @@ describe('Indicator Synchronization', () => {
     });
 
     /**
-     * Simulate _renderIndicator logic
+     * Simulate folder pagination dot rendering logic
      */
     function renderIndicator(indicatorEl, pagesContainer, currentPage, optionalPageCount) {
         let pageCount = optionalPageCount;

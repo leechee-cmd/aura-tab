@@ -3,6 +3,17 @@ import { confirmDialog } from '../../shared/confirm-dialog.js';
 
 let _linkManagerInstance = null;
 let _backupProtectionCount = 0;
+const _webdavListRequestSeq = new WeakMap();
+
+function _nextWebDAVListRequestSeq(container) {
+    const next = (_webdavListRequestSeq.get(container) || 0) + 1;
+    _webdavListRequestSeq.set(container, next);
+    return next;
+}
+
+function _isCurrentWebDAVListRequest(container, seq) {
+    return container?.isConnected && _webdavListRequestSeq.get(container) === seq;
+}
 let _backupProtectionOverlay = null;
 let _backupProtectionBeforeUnload = null;
 
@@ -399,6 +410,7 @@ async function _handleWebDAVTestConnection(container) {
     }
 
     await _saveWebDAVConfig(container);
+    if (!container.isConnected) return;
 
     const testBtn = container.querySelector('#webdavTestConnection');
     if (testBtn) {
@@ -408,15 +420,19 @@ async function _handleWebDAVTestConnection(container) {
 
     try {
         const { WebDAVClient } = await import('../../shared/webdav-client.js');
+        if (!container.isConnected) return;
         const client = new WebDAVClient(config);
 
         const result = await client.testConnection();
+        if (!container.isConnected) return;
 
         if (result.success) {
             const dirOk = await client.ensureDir();
+            if (!container.isConnected) return;
             if (dirOk) {
                 _showVersionsSection(container);
-                const files = await _handleWebDAVRefreshList(container);
+                const files = await _handleWebDAVRefreshList(container, { client });
+                if (files === undefined || !container.isConnected) return;
                 _revealVersionsSection(container);
                 if (Array.isArray(files)) {
                     if (files.length === 0) {
@@ -435,10 +451,11 @@ async function _handleWebDAVTestConnection(container) {
             toast(t(errorKey) || t('webdavConnectionFailed') || 'Connection failed', { type: 'error' });
         }
     } catch (error) {
+        if (!container.isConnected) return;
         console.error('[DataSettings] WebDAV test connection error:', error);
         toast(t('webdavConnectionFailed') || 'Connection failed', { type: 'error' });
     } finally {
-        if (testBtn) {
+        if (testBtn && container.isConnected) {
             testBtn.disabled = false;
             testBtn.textContent = t('webdavTestConnection') || 'Connect';
         }
@@ -511,36 +528,44 @@ async function _handleWebDAVBackup(container) {
     }
 }
 
-async function _handleWebDAVRefreshList(container) {
-    const config = _getWebDAVConfigFromForm(container);
+async function _handleWebDAVRefreshList(container, { client: existingClient } = {}) {
     const listContainer = container.querySelector('#webdavVersionsList');
 
-    if (!listContainer) return null;
+    if (!listContainer || !container.isConnected) return null;
 
-    const validation = _validateWebDAVConfig(config);
-    if (!validation.valid) {
-        _renderVersionsMessage(listContainer, t('webdavConfigRequired') || 'Please complete WebDAV configuration and test connection first');
-        return null;
+    const requestSeq = _nextWebDAVListRequestSeq(container);
+    let client = existingClient || null;
+    if (!client) {
+        const config = _getWebDAVConfigFromForm(container);
+        const validation = _validateWebDAVConfig(config);
+        if (!validation.valid) {
+            _renderVersionsMessage(listContainer, t('webdavConfigRequired') || 'Please complete WebDAV configuration and test connection first');
+            return null;
+        }
+
+        await _saveWebDAVConfig(container);
+        if (!_isCurrentWebDAVListRequest(container, requestSeq)) return undefined;
+
+        const { WebDAVClient } = await import('../../shared/webdav-client.js');
+        if (!_isCurrentWebDAVListRequest(container, requestSeq)) return undefined;
+        client = new WebDAVClient(config);
     }
-
-    await _saveWebDAVConfig(container);
 
     _renderVersionsLoading(listContainer);
 
     try {
-        const { WebDAVClient } = await import('../../shared/webdav-client.js');
-        const client = new WebDAVClient(config);
-
         const files = await client.listFiles();
+        if (!_isCurrentWebDAVListRequest(container, requestSeq)) return undefined;
 
         if (files.length === 0) {
             _renderVersionsMessage(listContainer, t('webdavNoVersions') || 'No backup versions');
             return files;
         }
 
-        await _renderVersionsList(container, files);
-        return files;
+        const rendered = await _renderVersionsList(container, files, requestSeq);
+        return rendered ? files : undefined;
     } catch (error) {
+        if (!_isCurrentWebDAVListRequest(container, requestSeq)) return undefined;
         console.error('[DataSettings] WebDAV list files error:', error);
         _renderVersionsMessage(listContainer, t('webdavListFailed') || 'Failed to get list');
         return null;
@@ -572,6 +597,7 @@ function _showVersionsSection(container) {
 }
 
 function _revealVersionsSection(container) {
+    if (!container?.isConnected) return;
     const section = container.querySelector('#webdavVersionsSection');
     if (!section) return;
     _showVersionsSection(container);
@@ -580,12 +606,13 @@ function _revealVersionsSection(container) {
     section.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
 }
 
-async function _renderVersionsList(container, files) {
+async function _renderVersionsList(container, files, requestSeq) {
     const listContainer = container.querySelector('#webdavVersionsList');
 
-    if (!listContainer) return;
+    if (!listContainer) return false;
 
     const { formatFileSize, formatDateTime } = await import('../../shared/webdav-client.js');
+    if (requestSeq !== undefined && !_isCurrentWebDAVListRequest(container, requestSeq)) return false;
     const doc = listContainer.ownerDocument;
     const fragment = doc.createDocumentFragment();
 
@@ -631,6 +658,7 @@ async function _renderVersionsList(container, files) {
     }
 
     listContainer.replaceChildren(fragment);
+    return true;
 }
 
 async function _handleWebDAVRestore(container, filename) {

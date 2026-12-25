@@ -77,9 +77,6 @@ function mountLaunchpadDom() {
     const pages = document.createElement('div');
     pages.id = 'launchpadPages';
 
-    const indicator = document.createElement('div');
-    indicator.id = 'launchpadIndicator';
-
     const searchInput = document.createElement('input');
     searchInput.id = 'launchpadSearchInput';
 
@@ -90,7 +87,6 @@ function mountLaunchpadDom() {
     container.appendChild(searchInput);
     container.appendChild(searchResults);
     container.appendChild(pagesWrapper);
-    container.appendChild(indicator);
     overlay.appendChild(container);
 
     document.body.appendChild(overlay);
@@ -161,8 +157,6 @@ describe('Launchpad grid density', () => {
 
         // Stub heavy renderers; we only care about scheduling behavior
         launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
         launchpad._initSortables = vi.fn();
         launchpad._rerenderPages = vi.fn();
 
@@ -200,8 +194,6 @@ describe('Launchpad grid density', () => {
         await launchpad.init();
 
         launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
         launchpad._initSortables = vi.fn();
         launchpad._rerenderPages = vi.fn();
 

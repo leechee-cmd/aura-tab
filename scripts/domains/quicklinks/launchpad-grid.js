@@ -2,14 +2,56 @@ import { store } from './store.js';
 import { readCssVarMs, readCssVarString } from '../../shared/dom.js';
 import {
     createItemElement as createLaunchpadItem,
-    loadDeferredIcons,
+    hasDeferredIcon,
+    loadDeferredIcon,
     updateItemIcon as updateLaunchpadIcon,
     updateItemTitle as updateLaunchpadTitle
 } from './icon-renderer.js';
 
-function isNearbyPage(index, current, count) {
-    const distance = Math.abs(index - current);
-    return distance <= 1 || distance === count - 1;
+function buildItemRenderKey(item) {
+    if (!item) return '';
+    if (item.type === 'folder') {
+        const children = Array.isArray(item.children) ? item.children : [];
+        const preview = children.slice(0, 4).map((childId) => {
+            const child = store.getItem(childId);
+            if (!child) return String(childId || '');
+            const appearance = child.iconAppearance ? JSON.stringify(child.iconAppearance) : '';
+            return `${childId}:${child.title || ''}:${child.url || ''}:${child.icon || ''}:${appearance}`;
+        }).join('|');
+        return `folder:${item.title || ''}\0${children.length}\0${preview}`;
+    }
+    const appearance = item.iconAppearance ? JSON.stringify(item.iconAppearance) : '';
+    return `item:${item.title || ''}\0${item.url || ''}\0${item.icon || ''}\0${appearance}`;
+}
+
+function clearTransientDragState(el) {
+    if (!el) return;
+    el.classList.remove(
+        'sortable-chosen',
+        'sortable-ghost',
+        'sortable-drag',
+        'folder-merge-hover',
+        'folder-merge-confirmed',
+        'folder-merge-rejected'
+    );
+    el.style.removeProperty('--folder-merge-ms');
+    el.style.transform = '';
+    el.style.willChange = '';
+    el.style.transition = '';
+    el.style.opacity = '';
+}
+
+function collectFlatItems() {
+    const flat = [];
+    const pageCount = store.getPageCount();
+    for (let pageIndex = 0; pageIndex < pageCount; pageIndex++) {
+        const pageItems = store.getPage(pageIndex);
+        if (!Array.isArray(pageItems)) continue;
+        for (const item of pageItems) {
+            if (item) flat.push(item);
+        }
+    }
+    return flat;
 }
 
 const launchpadGridMethods = {
@@ -34,15 +76,13 @@ const launchpadGridMethods = {
 
         const durationFast = readCssVarMs('--duration-fast', 150);
         const durationNormal = readCssVarMs('--duration-normal', 250);
-        const pageTransitionDuration = readCssVarMs('--launchpad-page-transition-duration', durationNormal);
-        const durationSortable = readCssVarMs('--duration-sortable', 200);
+        const durationSortable = readCssVarMs('--duration-sortable', 260);
         const easeSortable = readCssVarString('--ease-sortable', 'cubic-bezier(0.25, 1, 0.5, 1)');
 
         this._config.MOTION.justDraggedLockMs = durationFast;
         this._config.MOTION.searchDebounceMs = durationFast;
         this._config.MOTION.deferredRerenderMs = durationNormal;
         this._config.MOTION.postDragCleanupMs = durationNormal;
-        this._config.MOTION.pageAnimationMs = pageTransitionDuration;
         this._config.SORTABLE.animationMs = durationSortable;
         this._config.SORTABLE.easing = easeSortable;
 
@@ -69,6 +109,43 @@ const launchpadGridMethods = {
         return this._gridColumns * this._gridRows;
     },
 
+    _disconnectIconObserver() {
+        if (this._iconObserver) {
+            this._iconObserver.disconnect();
+            this._iconObserver = null;
+        }
+    },
+
+    _observeDeferredIcons(gridEl) {
+        this._disconnectIconObserver();
+        if (!gridEl) return;
+
+        const deferred = [];
+        for (const icon of gridEl.querySelectorAll('.launchpad-item > .launchpad-icon')) {
+            if (hasDeferredIcon(icon)) deferred.push(icon);
+        }
+        if (deferred.length === 0) return;
+
+        if (typeof IntersectionObserver !== 'function') {
+            for (const icon of deferred) loadDeferredIcon(icon, 'launchpad');
+            return;
+        }
+
+        const observer = new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting) continue;
+                loadDeferredIcon(entry.target, 'launchpad');
+                observer.unobserve(entry.target);
+            }
+        }, {
+            root: this._dom.pagesWrapper || null,
+            rootMargin: '200px 0px'
+        });
+
+        for (const icon of deferred) observer.observe(icon);
+        this._iconObserver = observer;
+    },
+
     _updateItemIncremental(item) {
         if (!item || !item._id) return;
 
@@ -87,6 +164,7 @@ const launchpadGridMethods = {
 
         updateLaunchpadTitle(itemEl, item, 'launchpad');
         updateLaunchpadIcon(itemEl, item, 'launchpad');
+        itemEl.dataset.renderKey = buildItemRenderKey(item);
     },
 
     _deleteItemIncremental(itemId) {
@@ -121,37 +199,7 @@ const launchpadGridMethods = {
                     el.remove();
                 }
             }
-
-            this._cleanupEmptyPagesIncremental();
         }, this._config.MOTION.deleteAnimationMs);
-    },
-
-    _cleanupEmptyPagesIncremental() {
-        if (!this._dom.pagesContainer || this._state.isDestroyed) return;
-
-        const pages = Array.from(this._dom.pagesContainer.querySelectorAll('.launchpad-page'));
-        const pageCount = pages.length;
-
-        for (let i = pageCount - 1; i > 0; i--) {
-            const pageEl = pages[i];
-            const items = pageEl.querySelectorAll('.launchpad-item');
-
-            if (items.length === 0) {
-                this._gridSortableManager.destroyForPage(pageEl);
-                pageEl.remove();
-            }
-        }
-
-        if (!this._state.isSearching) {
-            this._renderIndicator();
-        }
-
-        if (!this._state.isSearching) {
-            const remainingPages = this._dom.pagesContainer.querySelectorAll('.launchpad-page').length;
-            if (this._state.currentPage >= remainingPages) {
-                this._goToPage(Math.max(0, remainingPages - 1), { animate: false });
-            }
-        }
     },
 
     _handleResize() {
@@ -174,11 +222,13 @@ const launchpadGridMethods = {
                 }
             }
 
-            const before = this._config.PAGINATION.itemsPerPage;
+            const beforeCols = this._gridColumns;
+            const beforeRows = this._gridRows;
             this._syncConfigFromCss();
-            const after = this._config.PAGINATION.itemsPerPage;
+            const afterCols = this._gridColumns;
+            const afterRows = this._gridRows;
 
-            if (before === after) return;
+            if (beforeCols === afterCols && beforeRows === afterRows) return;
 
             if (this._state.isSearching) {
                 this._needsRerenderAfterSearch = true;
@@ -193,336 +243,143 @@ const launchpadGridMethods = {
         if (!this._dom.pagesContainer || this._state.isDestroyed) return;
 
         this._gridSortableManager.destroyAll();
+        this._disconnectIconObserver();
 
-        const pageCount = store.getPageCount();
-        this._dom.pagesContainer.classList.toggle('paginated', pageCount > 1);
-
-        const fragment = document.createDocumentFragment();
-
-        for (let pageIndex = 0; pageIndex < pageCount; pageIndex++) {
-            const pageItems = store.getPage(pageIndex);
-            const deferImages = !isNearbyPage(pageIndex, this._state.currentPage, pageCount);
-            const pageEl = this._createPageElement(pageItems, pageIndex, deferImages);
-            fragment.appendChild(pageEl);
-        }
-
-        this._dom.pagesContainer.replaceChildren(fragment);
-        this._updatePageActiveState();
-        this._initSortables();
-    },
-
-    _createPageElement(items, pageIndex, deferImages = false) {
-        const page = document.createElement('div');
-        page.className = 'launchpad-page';
-        page.dataset.page = String(pageIndex);
-        if (deferImages) page.dataset.deferredIcons = '1';
-
-        const fragment = document.createDocumentFragment();
-
-        if (Array.isArray(items)) {
-            for (const item of items) {
-                if (item) {
-                    fragment.appendChild(this._createItemElement(item, deferImages));
+        const container = this._dom.pagesContainer;
+        const existingPages = Array.from(container.querySelectorAll('.launchpad-page'));
+        const existingItems = new Map();
+        for (const pageEl of existingPages) {
+            for (const child of Array.from(pageEl.children)) {
+                if (child.classList?.contains('launchpad-item') && child.dataset.id) {
+                    existingItems.set(child.dataset.id, child);
                 }
             }
         }
 
-        page.appendChild(fragment);
-        return page;
+        let gridEl = existingPages[0];
+        if (!gridEl) {
+            gridEl = document.createElement('div');
+            gridEl.className = 'launchpad-page active';
+            container.appendChild(gridEl);
+        } else {
+            gridEl.className = 'launchpad-page active';
+        }
+        gridEl.dataset.page = '0';
+        gridEl.setAttribute('aria-current', 'page');
+
+        for (let i = 1; i < existingPages.length; i++) {
+            existingPages[i].remove();
+        }
+
+        const items = collectFlatItems();
+        const eagerCount = Math.max(24, this.getItemsPerPage() || 24);
+        const canObserve = typeof IntersectionObserver === 'function';
+
+        const reduceMotion = typeof window !== 'undefined' &&
+            window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
+        const canAnimateReflow = this._state.isOpen && !document.hidden && !reduceMotion &&
+            !this._dragState?.isDragging && existingItems.size > 0;
+        const firstRects = new Map();
+        if (canAnimateReflow) {
+            for (const el of existingItems.values()) {
+                if (el.parentNode !== gridEl || typeof el.getBoundingClientRect !== 'function') continue;
+                const rect = el.getBoundingClientRect();
+                if (rect.width > 0 && rect.height > 0) {
+                    firstRects.set(el, rect);
+                }
+            }
+        }
+
+        const nextNodes = [];
+        for (let index = 0; index < items.length; index++) {
+            const item = items[index];
+            const renderKey = buildItemRenderKey(item);
+            const deferImage = canObserve && index >= eagerCount;
+            const reusable = existingItems.get(item._id);
+            const reusableIcon = reusable?.querySelector(':scope > .launchpad-icon');
+            const reusableIsDeferred = hasDeferredIcon(reusableIcon);
+
+            let node;
+            if (reusable && reusable.dataset.renderKey === renderKey && (!reusableIsDeferred || deferImage)) {
+                existingItems.delete(item._id);
+                clearTransientDragState(reusable);
+                node = reusable;
+            } else {
+                node = this._createItemElement(item, deferImage);
+                if (node) node.dataset.renderKey = renderKey;
+            }
+            if (node) nextNodes.push(node);
+        }
+
+        // Remove truly obsolete nodes first so untouched items stay strictly in place
+        for (const stale of existingItems.values()) {
+            stale.remove();
+        }
+
+        let cursor = gridEl.firstChild;
+        for (const node of nextNodes) {
+            if (node === cursor) {
+                cursor = cursor.nextSibling;
+            } else {
+                gridEl.insertBefore(node, cursor);
+            }
+        }
+        while (cursor) {
+            const next = cursor.nextSibling;
+            cursor.remove();
+            cursor = next;
+        }
+
+        // FLIP reflow animation (uses WAAPI so it never fights Sortable or wiggle)
+        if (canAnimateReflow) {
+            const duration = this._config?.SORTABLE?.animationMs || 260;
+            const easing = this._config?.SORTABLE?.easing || 'cubic-bezier(0.25, 1, 0.5, 1)';
+            for (const node of nextNodes) {
+                if (typeof node.animate !== 'function') continue;
+                const first = firstRects.get(node);
+                if (first) {
+                    const last = node.getBoundingClientRect();
+                    const dx = first.left - last.left;
+                    const dy = first.top - last.top;
+                    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+                        node.animate(
+                            [
+                                { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+                                { transform: 'translate3d(0, 0, 0)' }
+                            ],
+                            { duration, easing }
+                        );
+                    }
+                } else {
+                    node.animate(
+                        [
+                            { opacity: 0.72, transform: 'scale(0.86)' },
+                            { opacity: 1, transform: 'scale(1)' }
+                        ],
+                        { duration: Math.min(duration, 240), easing }
+                    );
+                }
+            }
+        }
+
+        this._state.currentPage = 0;
+        this._observeDeferredIcons(gridEl);
+        this._initSortables();
     },
 
     _createItemElement(item, deferImage = false) {
-        // Folder items use dedicated renderer from launchpad-folder mixin
         if (item.type === 'folder') return this._createFolderElement(item);
         return createLaunchpadItem(item, { classPrefix: 'launchpad', tagName: 'div', tabIndex: true, deferImage });
     },
 
     _rerenderPages() {
         if (this._state.isDestroyed || !this._state.isOpen) return;
-
-        const currentPage = this._state.currentPage;
         this._renderPages();
-        this._renderIndicator();
-
-        const maxPage = Math.max(0, store.getPageCount() - 1);
-        this._goToPage(Math.min(currentPage, maxPage), { force: true });
-    },
-
-    _updatePageActiveState() {
-        if (!this._dom.pagesContainer) return;
-
-        const pages = this._dom.pagesContainer.querySelectorAll('.launchpad-page');
-        const count = store.getPageCount();
-        pages.forEach((page) => {
-            if (page.classList.contains('wrap-clone')) {
-                page.removeAttribute('aria-current');
-                return;
-            }
-
-            const pageIndex = Number.parseInt(page.dataset.page, 10);
-            const isActive = Number.isFinite(pageIndex) && pageIndex === this._state.currentPage;
-
-            if (page.dataset.deferredIcons && isNearbyPage(pageIndex, this._state.currentPage, count)) {
-                loadDeferredIcons(page, 'launchpad');
-                delete page.dataset.deferredIcons;
-            }
-            page.classList.toggle('active', isActive);
-            if (isActive) {
-                page.setAttribute('aria-current', 'page');
-            } else {
-                page.removeAttribute('aria-current');
-            }
-        });
-    },
-
-    _removePageWrapClone() {
-        if (!this._dom.pagesContainer) return;
-
-        this._dom.pagesContainer.querySelectorAll('.launchpad-page.wrap-clone').forEach((clone) => {
-            clone.remove();
-        });
-        this._dom.pagesContainer.classList.remove('looping');
-    },
-
-    _createPageWrapClone(pageIndex, position) {
-        if (!this._dom.pagesContainer) return null;
-
-        const pages = Array.from(this._dom.pagesContainer.querySelectorAll('.launchpad-page:not(.wrap-clone)'));
-        const source = pages.find((page) => Number.parseInt(page.dataset.page, 10) === pageIndex);
-        if (!source) return null;
-
-        const clone = source.cloneNode(true);
-        clone.classList.add('wrap-clone', 'active');
-        clone.setAttribute('aria-hidden', 'true');
-        clone.removeAttribute('aria-current');
-        clone.removeAttribute('data-page');
-        clone.querySelectorAll('[tabindex], a, button, input, select, textarea').forEach((el) => {
-            el.setAttribute('tabindex', '-1');
-        });
-        clone.querySelectorAll('[data-id]').forEach((el) => {
-            el.removeAttribute('data-id');
-        });
-
-        if (position === 'before') {
-            this._dom.pagesContainer.prepend(clone);
-        } else {
-            this._dom.pagesContainer.appendChild(clone);
-        }
-
-        return clone;
-    },
-
-    _schedulePageWrapFinalize(targetIndex, pagesContainer) {
-        this._timers.setTimeout('pageAnimation', () => {
-            if (this._state.isDestroyed || this._dom.pagesContainer !== pagesContainer) return;
-
-            this._removePageWrapClone();
-            this._setPageTransform(-targetIndex * 100, { animate: false });
-        }, this._config.MOTION.pageAnimationMs);
-    },
-
-    _animateWrappedPageTransition(targetIndex, direction, pageCount) {
-        if (!this._dom.pagesContainer || pageCount <= 1) return false;
-
-        const pagesContainer = this._dom.pagesContainer;
-        const clone = this._createPageWrapClone(targetIndex, direction < 0 ? 'before' : 'after');
-        if (!clone) return false;
-
-        this._timers.clearTimeout('pageAnimation');
-        this._timers.cancelAnimationFrame('pageTransitionRestore');
-        this._timers.cancelAnimationFrame('pageWrapStart');
-        pagesContainer.classList.remove('jumping');
-        pagesContainer.classList.add('looping');
-
-        if (direction > 0) {
-            this._setPageTransform(-pageCount * 100, { animate: true });
-            this._schedulePageWrapFinalize(targetIndex, pagesContainer);
-            return true;
-        }
-
-        pagesContainer.classList.remove('animating');
-        pagesContainer.classList.add('jumping');
-        pagesContainer.style.transition = 'none';
-        pagesContainer.style.transform = 'translate3d(-100%, 0, 0)';
-        void pagesContainer.offsetWidth;
-
-        const startBackwardsWrap = () => {
-            if (this._state.isDestroyed || this._dom.pagesContainer !== pagesContainer) return;
-
-            pagesContainer.classList.remove('jumping');
-            pagesContainer.style.removeProperty('transition');
-            pagesContainer.classList.add('animating');
-            pagesContainer.style.transform = 'translate3d(0%, 0, 0)';
-            this._schedulePageWrapFinalize(targetIndex, pagesContainer);
-        };
-
-        if (typeof requestAnimationFrame === 'function') {
-            this._timers.requestAnimationFrame('pageWrapStart', startBackwardsWrap);
-        } else {
-            startBackwardsWrap();
-        }
-
-        return true;
-    },
-
-    _setPageTransform(offset, { animate = true } = {}) {
-        if (!this._dom.pagesContainer) return;
-
-        const pagesContainer = this._dom.pagesContainer;
-        const transform = `translate3d(${offset}%, 0, 0)`;
-
-        if (!animate) {
-            this._timers.clearTimeout('pageAnimation');
-            this._timers.cancelAnimationFrame('pageTransitionRestore');
-            pagesContainer.classList.remove('animating', 'looping');
-            pagesContainer.classList.add('jumping');
-
-            const previousTransition = pagesContainer.style.transition === 'none'
-                ? ''
-                : pagesContainer.style.transition;
-
-            pagesContainer.style.transition = 'none';
-            pagesContainer.style.transform = transform;
-            void pagesContainer.offsetWidth;
-
-            const restoreTransition = () => {
-                if (this._state.isDestroyed || this._dom.pagesContainer !== pagesContainer) return;
-                pagesContainer.classList.remove('jumping');
-                if (previousTransition) {
-                    pagesContainer.style.transition = previousTransition;
-                } else {
-                    pagesContainer.style.removeProperty('transition');
-                }
-            };
-
-            if (typeof requestAnimationFrame === 'function') {
-                this._timers.requestAnimationFrame('pageTransitionRestore', restoreTransition);
-            } else {
-                restoreTransition();
-            }
-            return;
-        }
-
-        this._timers.cancelAnimationFrame('pageTransitionRestore');
-        pagesContainer.classList.remove('jumping');
-        if (pagesContainer.style.transition === 'none') {
-            pagesContainer.style.removeProperty('transition');
-        }
-
-        pagesContainer.classList.add('animating');
-        this._timers.setTimeout('pageAnimation', () => {
-            this._dom.pagesContainer?.classList.remove('animating');
-        }, this._config.MOTION.pageAnimationMs);
-
-        pagesContainer.style.transform = transform;
-    },
-
-    _goToPage(pageIndex, { force = false, animate = true } = {}) {
-        if (this._state.isDestroyed) return;
-
-        const pageCount = store.getPageCount();
-        if (pageCount <= 0) {
-            console.warn('[Launchpad] No pages available');
-            return;
-        }
-
-        const previousPage = this._state.currentPage;
-        const normalizedIndex = ((pageIndex % pageCount) + pageCount) % pageCount;
-        const wrapsAround = pageIndex < 0 || pageIndex >= pageCount;
-        const wrapsBackwardFromFirst = previousPage === 0 && normalizedIndex === pageCount - 1 && pageIndex < 0;
-        const wrapsForwardFromLast = previousPage === pageCount - 1 && normalizedIndex === 0 && pageIndex >= pageCount;
-        const canUseWrapBridge = animate && pageCount > 1 && (wrapsBackwardFromFirst || wrapsForwardFromLast);
-
-        if (!force && normalizedIndex === this._state.currentPage && pageIndex >= 0 && pageIndex < pageCount) {
-            return;
-        }
-
-        this._timers.cancelAnimationFrame('pageWrapStart');
-        this._removePageWrapClone();
-
-        this._state.currentPage = normalizedIndex;
-        this._updatePageActiveState();
-
-        if (this._dom.pagesContainer) {
-            const offset = -normalizedIndex * 100;
-            if (canUseWrapBridge) {
-                const direction = wrapsForwardFromLast ? 1 : -1;
-                if (!this._animateWrappedPageTransition(normalizedIndex, direction, pageCount)) {
-                    this._setPageTransform(offset, { animate: false });
-                }
-            } else {
-                this._setPageTransform(offset, { animate: animate && !wrapsAround });
-            }
-        }
-
-        this._updateIndicator();
-    },
-
-    _renderIndicator() {
-        if (!this._dom.indicator) return;
-
-        const pageCount = store.getPageCount();
-
-        this._dom.indicator.replaceChildren();
-
-        if (pageCount <= 1) return;
-
-        const fragment = document.createDocumentFragment();
-
-        for (let i = 0; i < pageCount; i++) {
-            const dot = document.createElement('span');
-            dot.className = `page-dot ${i === this._state.currentPage ? 'active' : ''}`;
-            dot.dataset.pageIndex = String(i);
-            fragment.appendChild(dot);
-        }
-
-        this._dom.indicator.replaceChildren(fragment);
-    },
-
-    _updateIndicator() {
-        if (!this._dom.indicator) return;
-
-        const dots = this._dom.indicator.querySelectorAll('.page-dot');
-        dots.forEach((dot, index) => {
-            dot.classList.toggle('active', index === this._state.currentPage);
-        });
-    },
-
-    _handleWheel(e) {
-        if (this._state.isDestroyed || !this._state.isOpen || this._dragState.isDragging || this._state.isSearching) return;
-
-        const pageCount = store.getPageCount();
-        if (pageCount <= 1) return;
-
-        const absX = Math.abs(e.deltaX);
-        const absY = Math.abs(e.deltaY);
-
-        const isHorizontalSwipe = absX >= absY && absX >= this._config.TRACKPAD_SWIPE_THRESHOLD;
-        const isVerticalScroll = absY > absX && absY >= this._config.WHEEL_THRESHOLD;
-
-        if (!isHorizontalSwipe && !isVerticalScroll) return;
-
-        e.preventDefault();
-
-        this._timers.clearTimeout('gestureEnd');
-        this._timers.setTimeout('gestureEnd', () => {
-            this._gestureState.hasTriggered = false;
-        }, this._config.GESTURE_END_TIMEOUT);
-
-        if (this._gestureState.hasTriggered) return;
-
-        this._gestureState.hasTriggered = true;
-
-        const direction = isHorizontalSwipe
-            ? (e.deltaX > 0 ? 1 : -1)
-            : (e.deltaY > 0 ? 1 : -1);
-
-        this._goToPage(this._state.currentPage + direction);
     },
 
     _isBackgroundSurface(target) {
         if (!target || typeof target.closest !== 'function') return false;
-        if (target.closest('.launchpad-item, .launchpad-indicator, .launchpad-search-bar')) return false;
+        if (target.closest('.launchpad-item, .launchpad-search-bar')) return false;
 
         return target === this._dom.overlay ||
             target === this._dom.container ||
@@ -530,155 +387,6 @@ const launchpadGridMethods = {
             target.classList.contains('launchpad-pages') ||
             target.classList.contains('launchpad-page') ||
             target.classList.contains('launchpad-search-results');
-    },
-
-    _guardPageSwipe(swipe, event) {
-        event.preventDefault();
-    },
-
-    _attachPageSwipeGuards(swipe) {
-        swipe.preventSelection = (event) => this._guardPageSwipe(swipe, event);
-        document.addEventListener('selectstart', swipe.preventSelection, true);
-        document.addEventListener('dragstart', swipe.preventSelection, true);
-        document.body.classList.add('launchpad-page-dragging');
-        this._dom.overlay?.classList.add('page-dragging');
-    },
-
-    _detachPageSwipeGuards(swipe) {
-        if (!swipe) return;
-        if (swipe.preventSelection) {
-            document.removeEventListener('selectstart', swipe.preventSelection, true);
-            document.removeEventListener('dragstart', swipe.preventSelection, true);
-            swipe.preventSelection = null;
-        }
-        document.body.classList.remove('launchpad-page-dragging');
-        this._dom.overlay?.classList.remove('page-dragging');
-    },
-
-    _cancelPageSwipe() {
-        const swipe = this._pageSwipeState;
-        if (!swipe) return;
-        this._pageSwipeState = null;
-        this._detachPageSwipeGuards(swipe);
-        this._dom.pagesContainer?.style.removeProperty('transition');
-    },
-
-    _handlePagePointerDown(e) {
-        if (this._state.isDestroyed || !this._state.isOpen || this._state.isSearching || this._state.isPaused) return;
-        if (this._dragState.isDragging || this._pageSwipeState) return;
-        if (e.button !== 0 || e.pointerType === 'touch') return;
-        if (store.getPageCount() <= 1 || !this._isBackgroundSurface(e.target)) return;
-
-        const pages = this._dom.pagesContainer;
-        if (!pages) return;
-
-        const swipe = {
-            pointerId: e.pointerId,
-            startX: e.clientX,
-            startY: e.clientY,
-            moved: false,
-            live: false
-        };
-        this._pageSwipeState = swipe;
-        this._attachPageSwipeGuards(swipe);
-        try {
-            this._dom.overlay?.setPointerCapture?.(e.pointerId);
-        } catch {
-            // Pointer may already be gone; the global overlay still receives events inside it.
-        }
-    },
-
-    _handlePagePointerMove(e) {
-        const swipe = this._pageSwipeState;
-        if (!swipe || swipe.pointerId !== e.pointerId) return;
-
-        const dx = e.clientX - swipe.startX;
-        const dy = e.clientY - swipe.startY;
-        if (!swipe.moved) {
-            if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy)) return;
-            swipe.moved = true;
-        }
-
-        const pages = this._dom.pagesContainer;
-        if (!pages) return;
-        if (!swipe.live) {
-            swipe.live = true;
-            pages.style.transition = 'none';
-        }
-
-        const pageCount = store.getPageCount();
-        const atStart = this._state.currentPage <= 0 && dx > 0;
-        const atEnd = this._state.currentPage >= pageCount - 1 && dx < 0;
-        const offset = atStart || atEnd ? dx * 0.22 : dx;
-        swipe.offset = offset;
-        const base = -this._state.currentPage * 100;
-        const shift = offset < 0 ? `- ${Math.abs(offset)}px` : `+ ${offset}px`;
-        pages.style.transform = `translate3d(calc(${base}% ${shift}), 0, 0)`;
-        e.preventDefault?.();
-    },
-
-    _finishPagePointer(e, cancelled = false) {
-        const swipe = this._pageSwipeState;
-        if (!swipe || (e.pointerId !== undefined && swipe.pointerId !== e.pointerId)) return;
-
-        this._pageSwipeState = null;
-        this._detachPageSwipeGuards(swipe);
-        if (swipe.moved) this._suppressOverlayClickUntil = performance.now() + 250;
-
-        const pages = this._dom.pagesContainer;
-        if (pages?.style.transition === 'none') pages.style.removeProperty('transition');
-        if (!swipe.moved || !pages) return;
-
-        const deltaX = e.clientX - swipe.startX;
-        const deltaY = Math.abs(e.clientY - swipe.startY);
-        const pageCount = store.getPageCount();
-        const direction = deltaX < 0 ? 1 : -1;
-        const targetPage = this._state.currentPage + direction;
-        const canSwitch = !cancelled &&
-            this._state.isOpen && !this._state.isDestroyed && !this._state.isSearching &&
-            targetPage >= 0 && targetPage < pageCount &&
-            Math.abs(deltaX) > this._config.SWIPE.threshold &&
-            deltaY < this._config.SWIPE.maxDeltaY;
-
-        if (canSwitch) {
-            this._goToPage(targetPage, { force: true });
-        } else {
-            this._setPageTransform(-this._state.currentPage * 100, { animate: true });
-        }
-    },
-
-    _handlePagePointerUp(e) {
-        this._finishPagePointer(e);
-    },
-
-    _handlePagePointerCancel(e) {
-        this._finishPagePointer(e, true);
-    },
-
-    _handleTouchStart(e) {
-        if (this._state.isDestroyed || !this._state.isOpen || this._dragState.isDragging || this._state.isSearching) return;
-        if (e.touches.length === 0) return;
-
-        this._swipeState.startX = e.touches[0].clientX;
-        this._swipeState.startY = e.touches[0].clientY;
-    },
-
-    _handleTouchEnd(e) {
-        if (this._state.isDestroyed || !this._state.isOpen || this._dragState.isDragging || this._state.isSearching) return;
-        if (store.getPageCount() <= 1) return;
-        if (e.changedTouches.length === 0) return;
-
-        const endX = e.changedTouches[0].clientX;
-        const endY = e.changedTouches[0].clientY;
-        const deltaX = endX - this._swipeState.startX;
-        const deltaY = Math.abs(endY - this._swipeState.startY);
-
-        this._swipeState.startX = 0;
-        this._swipeState.startY = 0;
-
-        if (Math.abs(deltaX) > this._config.SWIPE.threshold && deltaY < this._config.SWIPE.maxDeltaY) {
-            this._goToPage(this._state.currentPage + (deltaX < 0 ? 1 : -1));
-        }
     }
 };
 

@@ -1897,16 +1897,19 @@ class Store {
                 folderUpdates[parentFolder._id].children = folderUpdates[parentFolder._id].children.filter(cid => cid !== id);
             }
         }
-        // Folders that become empty should be dissolved
+        // Folders that become empty or have only 1 child left should be dissolved
         const foldersToDissolve = [];
+        const itemsToRelease = new Map();
         for (const [fid, updated] of Object.entries(folderUpdates)) {
-            if (updated.children.length === 0) {
+            if (updated.children.length <= 1) {
                 foldersToDissolve.push(fid);
+                itemsToRelease.set(fid, updated.children);
                 idsSet.add(fid);
                 delete folderUpdates[fid];
             }
         }
-        const itemsToSet = Object.keys(folderUpdates).length > 0 ? folderUpdates : null;
+        const updatedFolderIds = Object.keys(folderUpdates);
+        const itemsToSet = updatedFolderIds.length > 0 ? folderUpdates : null;
         const allIdsToRemove = Array.from(idsSet);
         const committed = await this._enqueueWrite(async () => {
             return this._commit({
@@ -1914,13 +1917,29 @@ class Store {
                 itemsToSet,
                 apply: ({ items, dockPins }) => {
                     const removeSet = new Set(allIdsToRemove);
-                    const nextItems = items.filter(entry => !removeSet.has(entry));
+                    let nextItems = items.slice();
+                    for (const [fid, remaining] of itemsToRelease.entries()) {
+                        const folderIdx = nextItems.indexOf(fid);
+                        if (folderIdx >= 0 && remaining.length > 0) {
+                            const toRelease = remaining.filter(cid => !removeSet.has(cid) && !nextItems.includes(cid));
+                            if (toRelease.length > 0) {
+                                nextItems.splice(folderIdx + 1, 0, ...toRelease);
+                            }
+                        }
+                    }
+                    nextItems = nextItems.filter(entry => !removeSet.has(entry));
                     const nextDock = this._normalizeDockPins(dockPins).filter(x => !removeSet.has(x));
                     return { items: nextItems, dockPins: nextDock };
                 }
             });
         });
         await this._applyCommittedStateToMemory(committed);
+        for (const fid of foldersToDissolve) {
+            this._notify('folderDeleted', { folderId: fid, children: itemsToRelease.get(fid), dissolved: true });
+        }
+        for (const fid of updatedFolderIds) {
+            this._notify('folderChanged', { folderId: fid, action: 'removeChild', itemIds: ids });
+        }
         const dockChanged = this.dockPins.length !== dockBefore;
         if (dockChanged) {
             this._notify('dockChanged', { dockPins: this.dockPins, reason });
@@ -2213,7 +2232,7 @@ class Store {
         return `${CONFIG.LINK_PREFIX}${hex || `${Date.now()}_${Math.random().toString(36).slice(2)}`}`;
     }
     // ─── Folder CRUD ─────────────────────────────────────────
-    async createFolder(title, childIds = [], pageIndex = null, itemIndex = null) {
+    async createFolder(title, childIds = [], pageIndex = null, itemIndex = null, { replaceTargetId = null } = {}) {
         this._assertNotDestroyed();
         const folderId = this._generateFolderId();
         const safeTitle = String(title || '').trim().slice(0, CONFIG.MAX_FOLDER_TITLE_LENGTH);
@@ -2234,6 +2253,19 @@ class Store {
                 itemsToSet: { [folderId]: folderData },
                 apply: ({ items, dockPins, tags }) => {
                     const childSet = new Set(validChildIds);
+                    if (replaceTargetId && childSet.has(replaceTargetId)) {
+                        const targetIdx = items.indexOf(replaceTargetId);
+                        if (targetIdx >= 0) {
+                            const nextItems = items.slice();
+                            nextItems[targetIdx] = folderId;
+                            return {
+                                items: nextItems.filter(entry => !childSet.has(entry)),
+                                dockPins,
+                                tags
+                            };
+                        }
+                    }
+
                     // Remove children from top-level _items
                     let nextItems = items.filter(entry => !childSet.has(entry));
 
@@ -2304,11 +2336,9 @@ class Store {
             return this._commit({
                 itemsToSet: { [folderId]: updatedFolder },
                 apply: ({ items, dockPins, tags }) => {
-                    // Remove item from top-level
+                    // Remove item from top-level; keep any existing dock pin (relaxed policy)
                     const nextItems = items.filter(entry => entry !== itemId);
-                    // Remove item from dock
-                    const nextDock = dockPins.filter(x => x !== itemId);
-                    return { items: nextItems, dockPins: nextDock, tags };
+                    return { items: nextItems, dockPins, tags };
                 }
             });
         });
@@ -2325,9 +2355,9 @@ class Store {
         if (!folder.children.includes(itemId)) return false;
 
         const newChildren = folder.children.filter(id => id !== itemId);
-        // Auto-dissolve when folder becomes empty (0 children)
-        if (newChildren.length === 0) {
-            return this._dissolveFolder(folderId, [itemId]);
+        // Auto-dissolve when folder has 0 or 1 child remaining
+        if (newChildren.length <= 1) {
+            return this._dissolveFolder(folderId, [...newChildren, itemId]);
         }
 
         const updatedFolder = { ...folder, children: newChildren };
@@ -2377,7 +2407,7 @@ class Store {
         const pageIdx = targetPos ? targetPos.pageIndex : null;
         const itemIdx = targetPos ? targetPos.itemIndex : null;
 
-        const folder = await this.createFolder('', [targetId, draggedId], pageIdx, itemIdx);
+        const folder = await this.createFolder('', [targetId, draggedId], pageIdx, itemIdx, { replaceTargetId: targetId });
         return folder;
     }
 

@@ -79,9 +79,6 @@ function mountLaunchpadDom() {
     const pages = document.createElement('div');
     pages.id = 'launchpadPages';
 
-    const indicator = document.createElement('div');
-    indicator.id = 'launchpadIndicator';
-
     const searchInput = document.createElement('input');
     searchInput.id = 'launchpadSearchInput';
 
@@ -92,7 +89,6 @@ function mountLaunchpadDom() {
     container.appendChild(searchInput);
     container.appendChild(searchResults);
     container.appendChild(pagesWrapper);
-    container.appendChild(indicator);
     overlay.appendChild(container);
     document.body.appendChild(overlay);
 
@@ -140,8 +136,6 @@ describe('Launchpad resync + drag/search/ghost/style defensive branches', () => 
         await launchpad.init();
 
         launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
         launchpad._initSortables = vi.fn();
         launchpad._rerenderPages = vi.fn();
 
@@ -189,8 +183,6 @@ describe('Launchpad resync + drag/search/ghost/style defensive branches', () => 
         await launchpad.init();
 
         launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
         launchpad._initSortables = vi.fn();
         launchpad._rerenderPages = vi.fn();
 
@@ -222,8 +214,6 @@ describe('Launchpad resync + drag/search/ghost/style defensive branches', () => 
         await launchpad.init();
 
         launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
         launchpad._initSortables = vi.fn();
 
         const clearSpy = vi.spyOn(launchpad, '_clearSearch');
@@ -268,8 +258,6 @@ describe('Launchpad resync + drag/search/ghost/style defensive branches', () => 
         await launchpad.init();
 
         launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
         launchpad._initSortables = vi.fn();
 
         await launchpad.open();
@@ -312,8 +300,6 @@ describe('Launchpad resync + drag/search/ghost/style defensive branches', () => 
         await launchpad.init();
 
         launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
         launchpad._initSortables = vi.fn();
 
         await launchpad.open();
@@ -336,104 +322,6 @@ describe('Launchpad resync + drag/search/ghost/style defensive branches', () => 
 
         expect(activeElementWhenHidden).not.toBe(searchInput);
         expect(overlay.contains(activeElementWhenHidden)).toBe(false);
-
-        launchpad.destroy?.();
-        store.destroy?.();
-        cleanup();
-    });
-
-    it('touch swipe: should navigate pages on horizontal swipe when open', async () => {
-        setStorageData({
-            storageVersion: 4,
-            quicklinksItems: [],
-            quicklinksDockPins: [],
-            launchpadGridColumns: 6,
-            launchpadGridRows: 4
-        }, 'sync');
-
-        const { cleanup, container } = mountLaunchpadDom();
-        const { store, launchpad } = await freshModules();
-        const registeredTypes = [];
-        const originalAddEventListener = container.addEventListener.bind(container);
-        container.addEventListener = (type, listener, options) => {
-            registeredTypes.push(type);
-            return originalAddEventListener(type, listener, options);
-        };
-
-        await store.init();
-        await launchpad.init();
-
-        launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
-        launchpad._initSortables = vi.fn();
-
-        await launchpad.open();
-
-        store.getPageCount = vi.fn(() => 3);
-        launchpad._state.currentPage = 1;
-        launchpad._goToPage.mockClear();
-
-        expect(registeredTypes).toContain('touchstart');
-        expect(registeredTypes).toContain('touchend');
-
-        launchpad._boundHandlers.touchStart({
-            touches: [{ clientX: 100, clientY: 10 }]
-        });
-        launchpad._boundHandlers.touchEnd({
-            changedTouches: [{ clientX: 40, clientY: 12 }]
-        });
-
-        expect(launchpad._goToPage).toHaveBeenCalledWith(2);
-
-        launchpad.close();
-        launchpad.destroy?.();
-        store.destroy?.();
-        cleanup();
-    });
-
-    it('ghost page: close() should swallow removePage rejection (no unhandledRejection)', async () => {
-        setStorageData({
-            storageVersion: 4,
-            quicklinksItems: [],
-            quicklinksDockPins: [],
-            launchpadGridColumns: 6,
-            launchpadGridRows: 4
-        }, 'sync');
-
-        const { cleanup } = mountLaunchpadDom();
-        const { store, launchpad } = await freshModules();
-
-        await store.init();
-        await launchpad.init();
-
-        launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
-        launchpad._initSortables = vi.fn();
-
-        // Force ghost last page shape for cleanupEmptyGhostPage()
-        store.getPageCount = vi.fn(() => 2);
-        store.getPage = vi.fn((idx) => (idx === 1 ? [] : [{ _id: 'qlink_001' }]));
-        store.removePage = vi.fn(async () => {
-            throw new Error('boom');
-        });
-
-        const unhandled = [];
-        const onUnhandled = (reason) => unhandled.push(reason);
-        process.on('unhandledRejection', onUnhandled);
-
-        await launchpad.open();
-        launchpad.close();
-
-        // allow microtasks to flush
-        await Promise.resolve();
-        await Promise.resolve();
-
-        process.off('unhandledRejection', onUnhandled);
-
-        expect(unhandled.length).toBe(0);
-        expect(store.removePage).toHaveBeenCalledTimes(1);
 
         launchpad.destroy?.();
         store.destroy?.();
@@ -514,8 +402,6 @@ describe('Launchpad resync + drag/search/ghost/style defensive branches', () => 
         await launchpad.init();
 
         launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
         launchpad._initSortables = vi.fn();
 
         await launchpad.open();
@@ -556,8 +442,6 @@ describe('Launchpad resync + drag/search/ghost/style defensive branches', () => 
         await launchpad.init();
 
         launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
         launchpad._initSortables = vi.fn();
         launchpad._rerenderPages = vi.fn();
 
@@ -593,20 +477,16 @@ describe('Launchpad resync + drag/search/ghost/style defensive branches', () => 
         await launchpad.init();
 
         launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
         launchpad._initSortables = vi.fn();
         launchpad._rerenderPages = vi.fn();
 
         await launchpad.open();
 
-        launchpad._ghostPageState.created = true;
         store.getPageCount = vi.fn(() => 2);
         store.getPage = vi.fn((idx) => (idx === 1 ? [] : [{ _id: 'qlink_001', title: 'A', url: 'https://a.com' }]));
 
         launchpad._handleStoreEvent('pageRemoved');
 
-        expect(launchpad._ghostPageState.created).toBe(false);
         expect(launchpad._rerenderPages).toHaveBeenCalledTimes(1);
 
         launchpad.close();
@@ -631,8 +511,6 @@ describe('Launchpad resync + drag/search/ghost/style defensive branches', () => 
         await launchpad.init();
 
         launchpad._renderPages = vi.fn();
-        launchpad._renderIndicator = vi.fn();
-        launchpad._goToPage = vi.fn();
         launchpad._initSortables = vi.fn();
 
         await launchpad.open();

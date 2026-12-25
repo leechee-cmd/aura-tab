@@ -106,24 +106,16 @@ export const CONFIG = {
     AUTO_PAGE_DELAY: 500,
     GHOST_PAGE_DELAY: 500,
     GHOST_PAGE_RETRY_DELAY: 100,
-    WHEEL_THRESHOLD: 80,
-    TRACKPAD_SWIPE_THRESHOLD: 15,
-    GESTURE_END_TIMEOUT: 150,
-    SWIPE: {
-        threshold: 50,
-        maxDeltaY: 100
-    },
     MOTION: {
         justDraggedLockMs: 150,
         searchDebounceMs: 150,
         deferredRerenderMs: 250,
         postDragCleanupMs: 250,
         settledDelayMs: 300,
-        deleteAnimationMs: 150,
-        pageAnimationMs: 400
+        deleteAnimationMs: 150
     },
     SORTABLE: {
-        animationMs: 200,
+        animationMs: 260,
         easing: 'cubic-bezier(0.25, 1, 0.5, 1)',
         fallbackTolerance: 5,
         touchStartThreshold: 5,
@@ -146,7 +138,6 @@ class Launchpad {
         this._config = {
             ...CONFIG,
             MOTION: { ...CONFIG.MOTION },
-            SWIPE: { ...CONFIG.SWIPE },
             SORTABLE: { ...CONFIG.SORTABLE },
             DEFERRED_RENDER: { ...CONFIG.DEFERRED_RENDER },
             SEARCH: { ...CONFIG.SEARCH }
@@ -169,7 +160,6 @@ class Launchpad {
             container: null,
             pagesWrapper: null,
             pagesContainer: null,
-            indicator: null,
             searchInput: null,
             searchResults: null
         };
@@ -185,8 +175,7 @@ class Launchpad {
         this._pendingRerender = false;
         this._deferredRerenderExecutor = null;
 
-        this._autoPageRemover = null;
-        this._autoPageDirection = null;
+        this._autoScrollRemover = null;
         this._folderAutoPageRemover = null;
         this._folderAutoPageDirection = null;
         this._folderDragSession = null;
@@ -194,27 +183,15 @@ class Launchpad {
         this._folderGridNeedsFullRerender = false;
 
         this._keydownRemover = null;
-        this._wheelRemover = null;
         this._resizeRemover = null;
 
         this._needsRerenderAfterSearch = false;
 
-        this._ghostPageState = {
-            created: false,
-            pending: false
-        };
         this._folderGhostPageState = {
             created: false,
             pending: false
         };
 
-        this._gestureState = {
-            hasTriggered: false
-        };
-
-        this._swipeState = { startX: 0, startY: 0 };
-        this._pageSwipeState = null;
-        this._suppressOverlayClickUntil = 0;
         this._gridDragSnapshot = null;
         this._gridDragPointerId = null;
         this._gridDragPointerType = 'mouse';
@@ -225,6 +202,8 @@ class Launchpad {
         this._suppressPostDragClick = false;
         this._cancelClickOnRelease = null;
         this._arrangeEscapeRemover = null;
+        this._autoScrollVelocity = 0;
+        this._iconObserver = null;
         this._lastPointerPosition = { x: 0, y: 0 };
         this._folderLastPointerPosition = { x: 0, y: 0 };
         this._dragStyleBackup = null;
@@ -238,16 +217,9 @@ class Launchpad {
 
         this._boundHandlers = {
             keydown: this._handleKeydown.bind(this),
-            wheel: this._handleWheel.bind(this),
             overlayClick: this._handleOverlayClick.bind(this),
             containerClick: this._handleContainerClick.bind(this),
             containerContextMenu: this._handleContainerContextMenu.bind(this),
-            touchStart: this._handleTouchStart.bind(this),
-            touchEnd: this._handleTouchEnd.bind(this),
-            pagePointerDown: this._handlePagePointerDown.bind(this),
-            pagePointerMove: this._handlePagePointerMove.bind(this),
-            pagePointerUp: this._handlePagePointerUp.bind(this),
-            pagePointerCancel: this._handlePagePointerCancel.bind(this),
             arrangeEscapeCapture: this._handleArrangeEscapeCapture.bind(this),
             pointerMove: this._handlePointerMove.bind(this),
             pointerMoveFolder: this._handleFolderPointerMove.bind(this),
@@ -307,7 +279,7 @@ class Launchpad {
         if (this._state.isDestroyed) return;
         if (this._dragState.isDragging) this._cancelGridDrag({ render: false });
         this._clearCanceledDragClickGuard?.();
-        this._cancelPageSwipe?.();
+        this._disconnectIconObserver?.();
         this._exitArrangeMode();
         this._state.isDestroyed = true;
 
@@ -339,7 +311,6 @@ class Launchpad {
             container: null,
             pagesWrapper: null,
             pagesContainer: null,
-            indicator: null,
             searchInput: null,
             searchResults: null
         };
@@ -352,7 +323,6 @@ class Launchpad {
         this._dom.container = document.getElementById('launchpadContainer');
         this._dom.pagesWrapper = this._dom.container?.querySelector('.launchpad-pages-wrapper');
         this._dom.pagesContainer = document.getElementById('launchpadPages');
-        this._dom.indicator = document.getElementById('launchpadIndicator');
         this._dom.searchInput = document.getElementById('launchpadSearchInput');
         this._dom.searchResults = document.getElementById('launchpadSearchResults');
     }
@@ -368,26 +338,6 @@ class Launchpad {
 
         if (this._dom.overlay) {
             this._events.add(this._dom.overlay, 'click', this._boundHandlers.overlayClick);
-            this._events.add(this._dom.overlay, 'pointerdown', this._boundHandlers.pagePointerDown);
-            this._events.add(this._dom.overlay, 'pointermove', this._boundHandlers.pagePointerMove);
-            this._events.add(this._dom.overlay, 'pointerup', this._boundHandlers.pagePointerUp);
-            this._events.add(this._dom.overlay, 'pointercancel', this._boundHandlers.pagePointerCancel);
-        }
-
-        if (this._dom.container) {
-            this._events.add(this._dom.container, 'touchstart', this._boundHandlers.touchStart, { passive: true });
-            this._events.add(this._dom.container, 'touchend', this._boundHandlers.touchEnd, { passive: true });
-        }
-
-        if (this._dom.indicator) {
-            this._events.add(this._dom.indicator, 'click', (e) => {
-                const dot = e.target.closest('.page-dot');
-                if (!dot) return;
-                const pageIndex = Number(dot.dataset.pageIndex);
-                if (Number.isFinite(pageIndex)) {
-                    this._goToPage(pageIndex);
-                }
-            });
         }
     }
 
@@ -442,16 +392,7 @@ class Launchpad {
                 break;
             }
 
-            case 'pageRemoved': {
-                const pageCount = store.getPageCount();
-                const lastPage = store.getPage(pageCount - 1);
-                if (pageCount > 0 && Array.isArray(lastPage) && lastPage.length === 0) {
-                    this._ghostPageState.created = false;
-                }
-                this._rerenderPages();
-                break;
-            }
-
+            case 'pageRemoved':
             case 'itemAdded':
             case 'itemMoved':
             case 'pageAdded':
@@ -493,8 +434,7 @@ class Launchpad {
         this._applyGridDensityValues(store?.settings?.launchpadGridColumns, store?.settings?.launchpadGridRows);
         this._syncConfigFromCss();
         this._renderPages();
-        this._renderIndicator();
-        this._goToPage(0, { force: true, animate: false });
+        if (this._dom.pagesWrapper) this._dom.pagesWrapper.scrollTop = 0;
 
         document.body.classList.add('launchpad-open');
 
@@ -516,10 +456,6 @@ class Launchpad {
         this._keydownRemover = this._events.add(document, 'keydown', this._boundHandlers.keydown);
         this._arrangeEscapeRemover = this._events.add(window, 'keydown', this._boundHandlers.arrangeEscapeCapture, { capture: true });
         this._resizeRemover = this._events.add(window, 'resize', this._boundHandlers.resize, { passive: true });
-
-        if (this._dom.container) {
-            this._wheelRemover = this._events.add(this._dom.container, 'wheel', this._boundHandlers.wheel, { passive: false });
-        }
 
         this._timers.setTimeout('settled', () => {
             if (this._state.isOpen && this._dom.overlay) {
@@ -567,11 +503,11 @@ class Launchpad {
         this._dom.container?.classList.remove('launchpad-dragging');
         this._dom.container?.classList.remove('launchpad-folder-dragging');
 
-        this._cleanupEmptyGhostPage();
         this._resetInternalState();
 
         this._gridSortableManager.destroyAll();
         this._folderSortableManager.destroyAll();
+        this._disconnectIconObserver?.();
         this._resetVisualState();
 
         // Remove any open folder overlay DOM
@@ -593,10 +529,6 @@ class Launchpad {
             this._arrangeEscapeRemover();
             this._arrangeEscapeRemover = null;
         }
-        if (this._wheelRemover) {
-            this._wheelRemover();
-            this._wheelRemover = null;
-        }
         if (this._resizeRemover) {
             this._resizeRemover();
             this._resizeRemover = null;
@@ -604,30 +536,26 @@ class Launchpad {
     }
 
     _cleanupTimersAndRAFs() {
-        this._stopAutoPaging();
+        this._stopAutoScroll();
         this._stopFolderAutoPaging?.();
         this._timers.clearTimeout('layoutResync');
-        this._timers.clearTimeout('ghostPage');
-        this._timers.clearTimeout('ghostPageRetry');
         this._timers.clearTimeout('folderAutoPage');
         this._timers.clearTimeout('folderGhostPage');
         this._timers.clearTimeout('folderGhostPageRetry');
         this._timers.clearTimeout('folderDragFinalize');
-        this._timers.clearTimeout('wheelCooldown');
-        this._timers.clearTimeout('gestureEnd');
         this._timers.clearTimeout('folderGestureEnd');
+        this._timers.clearTimeout('sortSwapDelay');
+        this._timers.clearTimeout('folderMergeIntent');
+        this._timers.clearTimeout('folderMergeHover');
         this._timers.clearTimeout('settled');
-        this._timers.clearTimeout('pageAnimation');
-        this._timers.clearTimeout('cleanupGhost');
         this._timers.clearTimeout('folderOverlayRemove');
         this._timers.clearTimeoutsWithPrefix('deleteItem_');
+        this._timers.cancelAnimationFrame('autoScroll');
         this._timers.cancelAnimationFrame('dragStart');
         this._timers.cancelAnimationFrame('dragEndPhase1');
         this._timers.cancelAnimationFrame('dragEndPhase2');
         this._timers.cancelAnimationFrame('folderDragStart');
         this._timers.cancelAnimationFrame('folderDragFinalize');
-        this._timers.cancelAnimationFrame('pageTransitionRestore');
-        this._timers.cancelAnimationFrame('pageWrapStart');
         this._timers.clearTimeout('postDragClick');
         this._timers.clearTimeout('canceledDragClickGuard');
         this._deferredRerenderExecutor?.cancel();
@@ -636,13 +564,10 @@ class Launchpad {
     _resetInternalState() {
         this._clearCanceledDragClickGuard?.();
         this._suppressPostDragClick = false;
-        this._ghostPageState = { created: false, pending: false };
         this._folderGhostPageState = { created: false, pending: false };
         this._folderGridDirty = false;
         this._folderGridNeedsFullRerender = false;
-        this._cancelPageSwipe?.();
         this._exitArrangeMode();
-        this._suppressOverlayClickUntil = 0;
         this._clearSearch();
         this._resetFolderDragSession?.();
         this._restoreFallbackDragStyles(null);
@@ -651,9 +576,10 @@ class Launchpad {
 
     _resetVisualState() {
         this._state.currentPage = 0;
+        if (this._dom.pagesWrapper) {
+            this._dom.pagesWrapper.scrollTop = 0;
+        }
         if (this._dom.pagesContainer) {
-            this._dom.pagesContainer.style.transform = 'translate3d(0%, 0, 0)';
-            this._dom.pagesContainer.classList.remove('animating', 'jumping', 'looping');
             this._dom.pagesContainer.replaceChildren();
         }
     }
@@ -667,6 +593,12 @@ class Launchpad {
 
     _handleArrangeEscapeCapture(e) {
         if (e.key !== 'Escape' || this._state.isDestroyed || !this._state.isOpen || this._state.isPaused) return;
+        if (this._state.openFolderId) return;
+        if (typeof modalLayer.isTopModal === 'function') {
+            if (!modalLayer.isTopModal(MODAL_ID)) return;
+        } else if (typeof modalLayer.shouldHandleClick === 'function' && !modalLayer.shouldHandleClick(modalLayer.constructor.LEVEL.OVERLAY)) {
+            return;
+        }
         if (this._dragState.isDragging) {
             e.preventDefault();
             e.stopPropagation();
@@ -719,18 +651,6 @@ class Launchpad {
                 }
                 break;
             }
-            case 'ArrowLeft':
-                if (!this._state.isSearching) {
-                    e.preventDefault();
-                    this._goToPage(this._state.currentPage - 1);
-                }
-                break;
-            case 'ArrowRight':
-                if (!this._state.isSearching) {
-                    e.preventDefault();
-                    this._goToPage(this._state.currentPage + 1);
-                }
-                break;
         }
     }
 
@@ -744,7 +664,6 @@ class Launchpad {
         if (this._state.isDestroyed || this._dragState.isDragging) return;
         if (!this._dragState.canOperate) return;
         if (this._suppressCanceledDragClick || this._suppressPostDragClick) return;
-        if (performance.now() < this._suppressOverlayClickUntil) return;
 
         if (!modalLayer.shouldHandleClick(modalLayer.constructor.LEVEL.OVERLAY)) {
             return;
@@ -792,9 +711,8 @@ class Launchpad {
             return list;
         }
 
-        const pageEl = this._dom.pagesContainer?.querySelector(`.launchpad-page[data-page="${this._state.currentPage}"]`);
-        if (pageEl) {
-            const items = Array.from(pageEl.querySelectorAll('.launchpad-item'));
+        if (this._dom.pagesContainer) {
+            const items = Array.from(this._dom.pagesContainer.querySelectorAll('.launchpad-item'));
             list.push(...items);
         }
 

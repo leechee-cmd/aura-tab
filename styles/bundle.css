@@ -200,7 +200,7 @@
     --duration-slow: 400ms;
     --duration-slower: 600ms;
     --duration-pulse: 1000ms;
-    --duration-sortable: 200ms;
+    --duration-sortable: 260ms;
 
     --ease-default: cubic-bezier(0.25, 0.46, 0.45, 0.94);
     --ease-in: cubic-bezier(0.4, 0, 1, 1);
@@ -218,8 +218,6 @@
     /* Strong ease-out for interactive UI (design-engineering convention) */
     --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
 
-    --launchpad-page-transition-duration: 320ms;
-    --launchpad-page-transition-ease: var(--ease-out-strong);
     --launchpad-page-inactive-scale: 0.985;
     --launchpad-page-inactive-opacity: 0.92;
 
@@ -1275,7 +1273,6 @@ html:not([data-search-open='1']) .layout-container .search-container .search-inp
     border: none;
     background: none;
     padding: 2px 6px;
-    margin-right: -6px;
     border-radius: 6px;
     font-family: inherit;
     font-size: inherit;
@@ -1288,6 +1285,36 @@ html:not([data-search-open='1']) .layout-container .search-container .search-inp
 
 .search-suggestions-off:hover,
 .search-suggestions-off:focus-visible {
+    color: var(--text-primary);
+    background: var(--surface-glass-hover);
+    outline: none;
+}
+
+.search-suggestions-notice-close {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    margin-right: -4px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    color: var(--text-tertiary);
+    cursor: pointer;
+    transition:
+        color var(--duration-fast) var(--ease-default),
+        background var(--duration-fast) var(--ease-default);
+}
+
+.search-suggestions-notice-close svg {
+    width: 11px;
+    height: 11px;
+}
+
+.search-suggestions-notice-close:hover,
+.search-suggestions-notice-close:focus-visible {
     color: var(--text-primary);
     background: var(--surface-glass-hover);
     outline: none;
@@ -2388,10 +2415,6 @@ html:not([data-search-open='1']) .layout-container .search-container .search-inp
     transition: none !important;
 }
 
-.quicklinks-list.in-drag .quicklink-item:not(.sortable-fallback):not(.sortable-ghost):not(.sortable-chosen) {
-    transition: transform var(--duration-sortable) var(--ease-spring) !important;
-}
-
 .quicklinks-list.in-drag .quicklink-item:not(.sortable-fallback):hover {
     transform: none !important;
 }
@@ -2442,19 +2465,6 @@ html:not([data-search-open='1']) .layout-container .search-container .search-inp
     opacity: 1;
     visibility: visible;
     will-change: opacity;
-}
-
-.launchpad-overlay.page-dragging,
-.launchpad-overlay.page-dragging * {
-    cursor: grabbing !important;
-    user-select: none !important;
-    -webkit-user-select: none !important;
-    -webkit-user-drag: none !important;
-}
-
-body.launchpad-page-dragging {
-    user-select: none !important;
-    -webkit-user-select: none !important;
 }
 
 .launchpad-overlay.active.paused {
@@ -2566,77 +2576,52 @@ body.launchpad-page-dragging {
 .launchpad-pages-wrapper {
     width: 100%;
     max-width: var(--lp-max-width, 900px);
-
-    overflow-x: hidden;
-    overflow-y: visible;
+    min-height: 0;
     flex: 1;
     display: flex;
-    align-items: center;
+    align-items: flex-start;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.launchpad-pages-wrapper::-webkit-scrollbar {
+    width: 6px;
+}
+
+.launchpad-pages-wrapper::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.launchpad-pages-wrapper::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background-clip: padding-box;
+}
+
+.launchpad-pages-wrapper::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
+    background-clip: padding-box;
 }
 
 .launchpad-pages {
-    display: flex;
-    flex-direction: row;
+    display: block;
     width: 100%;
-    transform: translate3d(0, 0, 0);
-    transition: transform var(--launchpad-page-transition-duration) var(--launchpad-page-transition-ease);
-    backface-visibility: hidden;
-    -webkit-backface-visibility: hidden;
-}
-
-.launchpad-pages.animating,
-.launchpad-pages.looping,
-.launchpad-pages.jumping {
-    will-change: transform;
-}
-
-.launchpad-pages.animating .launchpad-page,
-.launchpad-pages.looping .launchpad-page {
-    will-change: transform, opacity;
-}
-
-.launchpad-pages.jumping,
-.launchpad-pages.jumping .launchpad-page {
-    transition: none !important;
-}
-
-body.launchpad-dragging .launchpad-pages {
-    will-change: transform;
 }
 
 .launchpad-page {
-    flex: 0 0 100%;
     width: 100%;
     display: grid;
     grid-template-columns: repeat(var(--lp-grid-columns, 6), 1fr);
     gap: var(--space-6);
     justify-items: center;
-    align-content: center;
-    padding: var(--space-4);
-    min-height: 400px;
+    align-content: start;
+    padding: var(--space-4) var(--space-4) var(--space-8);
 
     contain: layout style;
-}
-
-.launchpad-page.wrap-clone {
-    pointer-events: none;
-}
-
-.launchpad-pages.paginated .launchpad-page {
-    justify-items: start;
-    align-content: start;
-    justify-content: start;
-    opacity: var(--launchpad-page-inactive-opacity);
-    transform: scale(var(--launchpad-page-inactive-scale));
-    transform-origin: center;
-    transition:
-        opacity var(--launchpad-page-transition-duration) var(--launchpad-page-transition-ease),
-        transform var(--launchpad-page-transition-duration) var(--launchpad-page-transition-ease);
-}
-
-.launchpad-pages.paginated .launchpad-page.active {
-    opacity: 1;
-    transform: scale(1);
 }
 
 .launchpad-item {
@@ -2768,42 +2753,8 @@ body.launchpad-dragging .launchpad-pages {
     display: none;
 }
 
-.launchpad-indicator {
-    display: flex;
-    justify-content: center;
-    gap: var(--space-2);
-    padding: var(--space-4) 0;
-    margin-top: auto;
-
-    position: relative;
-    z-index: var(--z-layer-1);
-}
-
-.launchpad-indicator .page-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.3);
-    cursor: pointer;
-
-    transition:
-        background-color var(--duration-fast) var(--ease-default),
-        transform var(--duration-fast) var(--ease-spring);
-}
-
-.launchpad-indicator .page-dot:hover {
-    background: rgba(255, 255, 255, 0.5);
-}
-
-
-.launchpad-indicator .page-dot.active {
-    background: rgba(255, 255, 255, 0.9);
-    transform: scale(1.3);
-}
-
-.launchpad-indicator:empty,
-.launchpad-indicator:has(.page-dot:only-child) {
-    display: none;
+.launchpad-search-results .launchpad-icon img:not([src]) {
+    visibility: hidden;
 }
 
 .launchpad-search-results {
@@ -2866,8 +2817,6 @@ body.launchpad-dragging .launchpad-pages {
 .launchpad-page.in-drag {
     user-select: none;
     -webkit-user-select: none;
-
-    will-change: contents;
 
     contain: layout style;
 }
@@ -2988,11 +2937,6 @@ body.launchpad-dragging .launchpad-pages {
     transition: none !important;
 }
 
-.launchpad-page.in-drag .launchpad-item:not(.sortable-fallback):not(.sortable-ghost):not(.sortable-chosen) {
-
-    transition: transform var(--duration-sortable) var(--ease-spring) !important;
-}
-
 .launchpad-page.in-drag .launchpad-item:not(.sortable-fallback):hover {
     transform: none !important;
 }
@@ -3001,11 +2945,11 @@ body.launchpad-dragging .launchpad-pages {
     background: transparent !important;
 }
 
-.launchpad-overlay.arranging .launchpad-page:not(.wrap-clone).active:not(.in-drag) .launchpad-item {
+.launchpad-overlay.arranging .launchpad-page.active:not(.in-drag) .launchpad-item {
     animation: launchpad-item-wiggle 180ms ease-in-out infinite alternate;
 }
 
-.launchpad-overlay.arranging .launchpad-page:not(.wrap-clone).active:not(.in-drag) .launchpad-item:nth-child(2n) {
+.launchpad-overlay.arranging .launchpad-page.active:not(.in-drag) .launchpad-item:nth-child(2n) {
     animation-delay: -90ms;
 }
 
@@ -3021,17 +2965,30 @@ body.launchpad-dragging .launchpad-pages {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .launchpad-overlay.arranging .launchpad-item {
+    .launchpad-overlay.arranging .launchpad-item,
+    .launchpad-item.folder-merge-hover::before,
+    .launchpad-item.folder-merge-confirmed::before,
+    .launchpad-item.folder-merge-rejected {
         animation: none;
+    }
+
+    .launchpad-item.folder-merge-hover::before {
+        opacity: 1;
+    }
+
+    .launchpad-item.folder-merge-hover .launchpad-icon:not(.launchpad-folder-icon),
+    .launchpad-item.folder-merge-hover .launchpad-folder-icon,
+    .launchpad-folder-overlay.is-dragging-outside,
+    .launchpad-folder-overlay.is-dragging-outside .launchpad-folder-panel,
+    body.folder-merge-ready .launchpad-item.sortable-fallback .launchpad-icon {
+        transition: none;
     }
 }
 
 /* ─── Folder icon (2×2 thumbnail grid) ────────────────── */
 
 .launchpad-folder-icon {
-    background: rgba(255, 255, 255, 0.12);
-    -webkit-backdrop-filter: blur(20px) saturate(1.4);
-    backdrop-filter: blur(20px) saturate(1.4);
+    background: rgba(255, 255, 255, 0.14);
     border-radius: calc(72px * var(--ql-radius-ratio));
     overflow: hidden;
 }
@@ -3139,6 +3096,18 @@ body.launchpad-dragging .launchpad-pages {
     opacity: 1;
 }
 
+.launchpad-folder-overlay.is-dragging-outside {
+    background: rgba(0, 0, 0, 0.12);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+}
+
+.launchpad-folder-overlay.is-dragging-outside .launchpad-folder-panel {
+    opacity: 0.72;
+    transform: scale(0.96);
+    border-color: rgba(255, 255, 255, 0.28);
+}
+
 .launchpad-folder-title-input {
     display: block;
     width: 100%;
@@ -3226,28 +3195,75 @@ body.launchpad-dragging .launchpad-pages {
 
 /* ─── Drag merge visual feedback ──────────────────────── */
 
-.launchpad-item.folder-merge-hover {
-    transition:
-        transform var(--duration-fast) var(--ease-spring),
-        filter var(--duration-fast) var(--ease-out);
-    transform: scale(1.12);
+.launchpad-item.folder-merge-hover,
+.launchpad-item.folder-merge-confirmed {
+    contain: layout style;
     z-index: var(--z-raised);
 }
 
-.launchpad-item.folder-merge-hover .launchpad-icon {
-    box-shadow: 0 0 0 3px var(--color-blue, #007aff);
-    border-radius: calc(72px * var(--ql-radius-ratio));
-    transition: box-shadow var(--duration-fast) var(--ease-out);
+.launchpad-item.folder-merge-hover::before,
+.launchpad-item.folder-merge-confirmed::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 88px;
+    height: 88px;
+    margin-left: -44px;
+    border-radius: calc(88px * var(--ql-radius-ratio));
+    background: rgba(255, 255, 255, 0.16);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+    pointer-events: none;
+    z-index: -1;
 }
 
-.launchpad-item.folder-merge-confirmed {
-    transform: scale(1.15);
+.launchpad-item.folder-merge-hover::before {
+    animation: folder-tray-charge var(--folder-merge-ms, 450ms) var(--ease-out) forwards;
 }
 
-.launchpad-item.folder-merge-confirmed .launchpad-icon {
-    box-shadow:
-        0 0 0 3px var(--color-blue, #007aff),
-        0 0 16px rgba(0, 122, 255, 0.4);
+.launchpad-item.folder-merge-hover .launchpad-icon:not(.launchpad-folder-icon) {
+    transform: scale(0.86);
+    transition: transform var(--duration-fast) var(--ease-spring);
+}
+
+.launchpad-item.folder-merge-hover .launchpad-folder-icon {
+    transform: scale(1.1);
+    transition: transform var(--duration-fast) var(--ease-spring);
+}
+
+.launchpad-item.folder-merge-confirmed::before {
+    animation: folder-tray-ready 220ms var(--ease-spring) forwards;
+    background: rgba(255, 255, 255, 0.18);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+}
+
+.launchpad-item.folder-merge-confirmed .launchpad-folder-icon {
+    transform: scale(1.16);
+}
+
+body.folder-merge-ready .launchpad-item.sortable-fallback .launchpad-icon {
+    transform: scale(0.82);
+    opacity: 0.9;
+    transition:
+        transform var(--duration-fast) var(--ease-spring),
+        opacity var(--duration-fast) var(--ease-out);
+}
+
+@keyframes folder-tray-charge {
+    from {
+        opacity: 0.25;
+        transform: scale(0.78);
+    }
+    to {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+@keyframes folder-tray-ready {
+    0% { transform: scale(0.96); }
+    60% { transform: scale(1.08); }
+    100% { transform: scale(1.04); }
 }
 
 /* Folder full — reject merge with shake + red glow */
@@ -3285,10 +3301,8 @@ body.app-dragging .launchpad-item {
 }
 
 body.launchpad-dragging .launchpad-overlay {
-
     will-change: opacity;
-
-    contain: strict;
+    contain: layout style;
 }
 
 body.launchpad-open .layout-container,

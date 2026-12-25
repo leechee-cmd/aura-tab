@@ -513,6 +513,12 @@ class Search extends DisposableComponent {
         this._events.add(this.suggestionsEl, 'mousedown', (e) => e.preventDefault());
 
         this._events.add(this.suggestionsEl, 'click', (e) => {
+            if (e.target.closest('.search-suggestions-notice-close')) {
+                e.stopPropagation();
+                this._dismissNotice();
+                return;
+            }
+
             if (e.target.closest('.search-suggestions-off')) {
                 e.stopPropagation();
                 void this._disableSuggestions();
@@ -743,6 +749,13 @@ class Search extends DisposableComponent {
         await this._renderSuggestions(current);
     }
 
+    _dismissNotice() {
+        this._showNotice = false;
+        this._noticeSeen = true;
+        markNoticeSeen(this);
+        void this._renderSuggestions(this.searchInput?.value || '');
+    }
+
     async _disableSuggestions() {
         this.suggestionsEnabled = false;
         this._dropSuggestions();
@@ -794,7 +807,13 @@ class Search extends DisposableComponent {
         off.type = 'button';
         off.tabIndex = -1;
 
-        row.append(icon, text, off);
+        const close = createElement('button', 'search-suggestions-notice-close');
+        close.type = 'button';
+        close.tabIndex = -1;
+        close.setAttribute('aria-label', t('ariaDismissNotice'));
+        close.innerHTML = ICONS.close;
+
+        row.append(icon, text, off, close);
         return row;
     }
 
