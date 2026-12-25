@@ -1,4 +1,31 @@
 {
+  "1.1.0": {
+    "en": [
+      "Unified WebDAV cloud backup and auto-sync (excludes local wallpaper images, keeps 3 rollback snapshots)",
+      "Silent auto-pull when another device pushes updates without conflicts, with conflict banner only when both devices changed",
+      "Launchpad refactored to a smooth single-column vertical scroll with improved drag-merge and folder interactions",
+      "Settings split into dedicated Quick Links and Backup & Sync tabs for clearer navigation",
+      "Redesigned notifications and sync prompts as top-center iOS frosted dark glass capsules",
+      "Added dismiss button for the search suggestion notice without disabling suggestions"
+    ],
+    "zh_CN": [
+      "统一 WebDAV 云端备份与自动同步（排除本地壁纸图片，自动保留最近 3 份回滚副本）",
+      "支持无冲突静默自动拉取；仅双端同时改动产生冲突时弹出确认提示",
+      "启动台重构为单容器垂直滚动，并优化拖拽合并、文件夹拆分与排序手感",
+      "设置页拆分为「快捷链接」与「备份与同步」两个独立标签页",
+      "通知与同步提示统一重设计为顶部居中的 iOS 深色毛玻璃胶囊",
+      "搜索联想提示支持单独关闭提示而不关闭联想功能"
+    ],
+    "zh_TW": [
+      "統一 WebDAV 雲端備份與自動同步（排除本機桌布圖片，自動保留最近 3 份回滾副本）",
+      "支援無衝突靜默自動拉取；僅雙端同時變更產生衝突時彈出確認提示",
+      "啟動台重構為單容器垂直捲動，並最佳化拖曳合併、資料夾拆分與排序手感",
+      "設定頁拆分為「快捷連結」與「備份與同步」兩個獨立分頁",
+      "通知與同步提示統一重設計為頂部居中的 iOS 深色毛玻璃膠囊",
+      "搜尋聯想提示支援單獨關閉提示而不關閉聯想功能"
+    ],
+    "moreUrl": ""
+  },
   "1.0.0": {
     "en": [
       "First release on Microsoft Edge Add-ons",
