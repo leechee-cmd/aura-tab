@@ -20,14 +20,14 @@ function installChromeMocks() {
         addListener: vi.fn((cb) => { listeners.onStartup = cb; })
     };
     chrome.alarms = {
-        clear: vi.fn(async () => {
+        clear: vi.fn(async (name) => {
             await Promise.resolve();
-            log.push('clear');
+            if (name === 'refreshBackground') log.push('clear');
             return true;
         }),
-        create: vi.fn(async (_name, info) => {
+        create: vi.fn(async (name, info) => {
             await Promise.resolve();
-            log.push(`create:${info.periodInMinutes}`);
+            if (name === 'refreshBackground') log.push(`create:${info.periodInMinutes}`);
         }),
         onAlarm: {
             addListener: vi.fn((cb) => { listeners.onAlarm = cb; })
