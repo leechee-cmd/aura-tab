@@ -3,22 +3,13 @@ import { confirmDialog } from '../../shared/confirm-dialog.js';
 
 let _linkManagerInstance = null;
 let _backupProtectionCount = 0;
-const _webdavListRequestSeq = new WeakMap();
-
-function _nextWebDAVListRequestSeq(container) {
-    const next = (_webdavListRequestSeq.get(container) || 0) + 1;
-    _webdavListRequestSeq.set(container, next);
-    return next;
-}
-
-function _isCurrentWebDAVListRequest(container, seq) {
-    return container?.isConnected && _webdavListRequestSeq.get(container) === seq;
-}
 let _backupProtectionOverlay = null;
 let _backupProtectionBeforeUnload = null;
 
-export function registerDataContent(window) {
-    window.registerContentRenderer('data', async (container, context = {}) => {
+const WEBDAV_CONFIG_KEY = 'webdavConfig';
+
+export function registerQuicklinksContent(window) {
+    window.registerContentRenderer('quicklinks', async (container, context = {}) => {
         container.innerHTML = `
             <div class="data-page-layout">
                 <section class="data-settings-section data-settings-section--manager">
@@ -28,27 +19,6 @@ export function registerDataContent(window) {
                     </div>
                     <div class="data-settings-section__body">
                         <div id="linkManagerContainer"></div>
-                    </div>
-                </section>
-
-                <section class="data-settings-section data-settings-section--local">
-                    <div class="data-settings-section__header">
-                        <h3 class="data-settings-section__title" data-i18n="localBackupSection"></h3>
-                    </div>
-                    <div class="data-settings-section__body data-settings-section__body--compact">
-                        <div class="data-settings-inline-row">
-                            <div class="data-settings-inline-row__copy">
-                                <span class="data-settings-inline-row__title" data-i18n="settingsDataImportExport"></span>
-                                <span class="data-settings-inline-row__desc" data-i18n="macSettingsDataDesc"></span>
-                            </div>
-                            <div class="data-settings-inline-row__actions">
-                                <div class="mac-button-group mac-button-group--fixed">
-                                    <button class="mac-button" id="macExportData" data-i18n="settingsDataExport"></button>
-                                    <button class="mac-button mac-button--primary" id="macImportData" data-i18n="settingsDataImport"></button>
-                                </div>
-                                <input type="file" id="macImportDataFileInput" accept=".zip,application/zip" style="display: none;">
-                            </div>
-                        </div>
                     </div>
                 </section>
 
@@ -67,6 +37,38 @@ export function registerDataContent(window) {
                                     <button class="mac-button" id="macExportLinks" data-i18n="linkExportBtn"></button>
                                     <button class="mac-button mac-button--primary" id="macImportBookmarks" data-i18n="bookmarkImportBtn"></button>
                                 </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        `;
+
+        _bindQuicklinksEvents(container, window);
+        await _initLinkManager(container, context);
+    });
+}
+
+export function registerDataContent(window) {
+    window.registerContentRenderer('data', async (container) => {
+        container.innerHTML = `
+            <div class="data-page-layout">
+                <section class="data-settings-section data-settings-section--local">
+                    <div class="data-settings-section__header">
+                        <h3 class="data-settings-section__title" data-i18n="localBackupSection"></h3>
+                    </div>
+                    <div class="data-settings-section__body data-settings-section__body--compact">
+                        <div class="data-settings-inline-row">
+                            <div class="data-settings-inline-row__copy">
+                                <span class="data-settings-inline-row__title" data-i18n="settingsDataImportExport"></span>
+                                <span class="data-settings-inline-row__desc" data-i18n="macSettingsDataDesc"></span>
+                            </div>
+                            <div class="data-settings-inline-row__actions">
+                                <div class="mac-button-group mac-button-group--fixed">
+                                    <button class="mac-button" id="macExportData" data-i18n="settingsDataExport"></button>
+                                    <button class="mac-button mac-button--primary" id="macImportData" data-i18n="settingsDataImport"></button>
+                                </div>
+                                <input type="file" id="macImportDataFileInput" accept=".zip,application/zip" style="display: none;">
                             </div>
                         </div>
                     </div>
@@ -120,27 +122,41 @@ export function registerDataContent(window) {
                             <span class="data-settings-meta" data-i18n="webdavCredentialsLocalHint"></span>
                             <div class="mac-button-group mac-button-group--fixed">
                                 <button class="mac-button" id="webdavTestConnection" data-i18n="webdavTestConnection"></button>
-                                <button class="mac-button mac-button--primary" id="webdavBackupNow" data-i18n="webdavBackupNow"></button>
+                                <button class="mac-button mac-button--primary" id="lightSyncPushNow" data-i18n="lightSyncBackupNow"></button>
                             </div>
                         </div>
 
-                        <div class="data-settings-versions" id="webdavVersionsSection" style="display: none;">
+                        <div class="light-sync-divider"></div>
+
+                        <div class="data-settings-inline-row">
+                            <div class="data-settings-inline-row__copy">
+                                <span class="data-settings-inline-row__title" data-i18n="lightSyncAutoToggle"></span>
+                                <span class="data-settings-inline-row__desc" data-i18n="lightSyncDesc"></span>
+                            </div>
+                            <label class="mac-toggle">
+                                <input type="checkbox" class="mac-toggle-input" id="lightSyncEnabled">
+                                <span class="mac-toggle-track"></span>
+                                <span class="mac-toggle-thumb"></span>
+                            </label>
+                        </div>
+
+                        <div class="light-sync-panel__controls">
+                            <label class="data-settings-field light-sync-panel__device">
+                                <span class="data-settings-field__label" data-i18n="lightSyncDeviceName"></span>
+                                <input type="text" class="mac-input data-settings-field__control" id="lightSyncDeviceName" maxlength="48">
+                            </label>
+                            <div class="light-sync-panel__status-row">
+                                <span class="data-settings-meta light-sync-panel__status" id="lightSyncStatus"></span>
+                                <button class="mac-button mac-button--small" id="lightSyncCheckNow" data-i18n="lightSyncCheckNow"></button>
+                            </div>
+                        </div>
+
+                        <div class="data-settings-versions" id="lightSyncVersionsSection" style="display: none;">
                             <div class="data-settings-versions__header">
                                 <h4 class="data-settings-versions__title" data-i18n="webdavVersionListTitle"></h4>
-                                <button class="mac-icon-button" id="webdavRefreshList" title="Refresh">
-                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="M23 4v6h-6"></path>
-                                        <path d="M1 20v-6h6"></path>
-                                        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-                                    </svg>
-                                </button>
                             </div>
                             <div class="data-settings-versions__body">
-                                <div class="webdav-versions-list" id="webdavVersionsList">
-                                    <div class="webdav-loading">
-                                        <div class="webdav-loading-spinner"></div>
-                                    </div>
-                                </div>
+                                <div class="webdav-versions-list" id="lightSyncVersionsList"></div>
                             </div>
                         </div>
                     </div>
@@ -148,9 +164,7 @@ export function registerDataContent(window) {
             </div>
         `;
 
-        _bindDataEvents(container, window);
-
-        await _initLinkManager(container, context);
+        _bindDataEvents(container);
     });
 }
 
@@ -174,23 +188,7 @@ async function _initLinkManager(container, context = {}) {
     }
 }
 
-function _bindDataEvents(container, macWindow) {
-    const exportDataBtn = container.querySelector('#macExportData');
-    if (exportDataBtn) {
-        exportDataBtn.addEventListener('click', () => _handleExportData(container));
-    }
-
-    const importDataBtn = container.querySelector('#macImportData');
-    const importDataFileInput = container.querySelector('#macImportDataFileInput');
-    if (importDataBtn && importDataFileInput) {
-        importDataBtn.addEventListener('click', () => {
-            importDataFileInput.value = '';
-            importDataFileInput.click();
-        });
-
-        importDataFileInput.addEventListener('change', (e) => _handleImportData(e));
-    }
-
+function _bindQuicklinksEvents(container, macWindow) {
     const exportLinksBtn = container.querySelector('#macExportLinks');
     if (exportLinksBtn) {
         exportLinksBtn.addEventListener('click', async () => {
@@ -207,6 +205,24 @@ function _bindDataEvents(container, macWindow) {
             const { bookmarkImportUI } = await import('../bookmarks/ui.js');
             bookmarkImportUI.open();
         });
+    }
+}
+
+function _bindDataEvents(container) {
+    const exportDataBtn = container.querySelector('#macExportData');
+    if (exportDataBtn) {
+        exportDataBtn.addEventListener('click', () => _handleExportData(container));
+    }
+
+    const importDataBtn = container.querySelector('#macImportData');
+    const importDataFileInput = container.querySelector('#macImportDataFileInput');
+    if (importDataBtn && importDataFileInput) {
+        importDataBtn.addEventListener('click', () => {
+            importDataFileInput.value = '';
+            importDataFileInput.click();
+        });
+
+        importDataFileInput.addEventListener('change', (e) => _handleImportData(e));
     }
 
     _bindWebDAVEvents(container);
@@ -294,24 +310,13 @@ async function _handleImportData(e) {
     }
 }
 
-const WEBDAV_CONFIG_KEY = 'webdavConfig';
-
 function _bindWebDAVEvents(container) {
-    _loadWebDAVConfig(container);
+    void _loadWebDAVConfig(container);
+    void _refreshLightSyncUI(container);
 
     const testBtn = container.querySelector('#webdavTestConnection');
     if (testBtn) {
         testBtn.addEventListener('click', () => _handleWebDAVTestConnection(container));
-    }
-
-    const backupBtn = container.querySelector('#webdavBackupNow');
-    if (backupBtn) {
-        backupBtn.addEventListener('click', () => _handleWebDAVBackup(container));
-    }
-
-    const refreshBtn = container.querySelector('#webdavRefreshList');
-    if (refreshBtn) {
-        refreshBtn.addEventListener('click', () => _handleWebDAVRefreshList(container));
     }
 
     const passwordToggleBtn = container.querySelector('#webdavPasswordToggle');
@@ -337,6 +342,58 @@ function _bindWebDAVEvents(container) {
     const inputs = container.querySelectorAll('#webdavServerUrl, #webdavRemoteDir, #webdavUsername, #webdavPassword');
     for (const input of inputs) {
         input.addEventListener('change', () => _saveWebDAVConfig(container));
+    }
+
+    const enabledToggle = container.querySelector('#lightSyncEnabled');
+    if (enabledToggle) {
+        enabledToggle.addEventListener('change', async () => {
+            const { toast } = await import('../../shared/toast.js');
+            const config = _getWebDAVConfigFromForm(container);
+            if (enabledToggle.checked) {
+                const validation = _validateWebDAVConfig(config);
+                if (!validation.valid) {
+                    enabledToggle.checked = false;
+                    toast(t(validation.error) || validation.error, { type: 'error' });
+                    return;
+                }
+                await _saveWebDAVConfig(container);
+            }
+            const { updateLightSyncConfig, checkRemoteSync } = await import('../../platform/light-sync.js');
+            await updateLightSyncConfig({
+                enabled: enabledToggle.checked,
+                deviceName: container.querySelector('#lightSyncDeviceName')?.value || ''
+            });
+            if (enabledToggle.checked) {
+                const checkResult = await checkRemoteSync({ force: true });
+                if (checkResult.status === 'remote_newer' || checkResult.status === 'conflict') {
+                    toast(t('lightSyncRemoteDetected') || 'Remote backup found. Click Restore to apply.', { type: 'info' });
+                }
+            }
+            if (container.isConnected) {
+                await _refreshLightSyncUI(container);
+            }
+        });
+    }
+
+    const deviceNameInput = container.querySelector('#lightSyncDeviceName');
+    if (deviceNameInput) {
+        deviceNameInput.addEventListener('change', async () => {
+            const { updateLightSyncConfig } = await import('../../platform/light-sync.js');
+            await updateLightSyncConfig({ deviceName: deviceNameInput.value });
+            if (container.isConnected) {
+                await _refreshLightSyncUI(container);
+            }
+        });
+    }
+
+    const checkBtn = container.querySelector('#lightSyncCheckNow');
+    if (checkBtn) {
+        checkBtn.addEventListener('click', () => _handleLightSyncCheckNow(container));
+    }
+
+    const pushBtn = container.querySelector('#lightSyncPushNow');
+    if (pushBtn) {
+        pushBtn.addEventListener('click', () => _handleLightSyncPushNow(container));
     }
 }
 
@@ -426,29 +483,32 @@ async function _handleWebDAVTestConnection(container) {
         const result = await client.testConnection();
         if (!container.isConnected) return;
 
-        if (result.success) {
-            const dirOk = await client.ensureDir();
-            if (!container.isConnected) return;
-            if (dirOk) {
-                _showVersionsSection(container);
-                const files = await _handleWebDAVRefreshList(container, { client });
-                if (files === undefined || !container.isConnected) return;
-                _revealVersionsSection(container);
-                if (Array.isArray(files)) {
-                    if (files.length === 0) {
-                        toast(t('webdavConnectedNoVersions') || 'Connected. No backup versions found.', { type: 'success' });
-                    } else {
-                        toast(t('webdavConnectionSuccess') || 'Connected. Choose a backup below to restore.', { type: 'success' });
-                    }
-                } else {
-                    toast(t('webdavListFailed') || 'Failed to fetch list', { type: 'error' });
-                }
-            } else {
-                toast(t('webdavDirCreateFailed') || 'Failed to create directory', { type: 'error' });
-            }
-        } else {
+        if (!result.success) {
             const errorKey = `webdav_${result.message}`;
             toast(t(errorKey) || t('webdavConnectionFailed') || 'Connection failed', { type: 'error' });
+            return;
+        }
+
+        const dirOk = await client.ensureDir();
+        if (!container.isConnected) return;
+        if (!dirOk) {
+            toast(t('webdavDirCreateFailed') || 'Failed to create directory', { type: 'error' });
+            return;
+        }
+
+        const { checkRemoteSync } = await import('../../platform/light-sync.js');
+        const checkResult = await checkRemoteSync({ force: true, requireEnabled: false });
+        if (!container.isConnected) return;
+
+        await _refreshLightSyncUI(container, { forceShowVersions: true });
+        _revealVersionsSection(container);
+
+        if (checkResult.status === 'empty') {
+            toast(t('webdavConnectedNoVersions') || 'Connected. No backup versions found.', { type: 'success' });
+        } else if (checkResult.status === 'error') {
+            toast(t(`webdav_${checkResult.error}`) || t('webdavListFailed') || 'Failed to check remote backup', { type: 'error' });
+        } else {
+            toast(t('webdavConnectionSuccess') || 'Connected. Choose a backup below to restore.', { type: 'success' });
         }
     } catch (error) {
         if (!container.isConnected) return;
@@ -462,305 +522,279 @@ async function _handleWebDAVTestConnection(container) {
     }
 }
 
-async function _handleWebDAVBackup(container) {
-    const { toast } = await import('../../shared/toast.js');
-    const config = _getWebDAVConfigFromForm(container);
+function _formatLightSyncTemplate(template, vars = {}) {
+    return String(template || '').replace(/\{(\w+)\}/g, (_match, key) => {
+        return Object.hasOwn(vars, key) ? String(vars[key]) : '';
+    });
+}
 
-    const validation = _validateWebDAVConfig(config);
-    if (!validation.valid) {
-        toast(t(validation.error) || validation.error, { type: 'error' });
-        return;
-    }
-
-    await _saveWebDAVConfig(container);
-
-    const backupBtn = container.querySelector('#webdavBackupNow');
-    if (backupBtn) {
-        backupBtn.disabled = true;
-        backupBtn.textContent = t('webdavBackingUp') || 'Backing up...';
-    }
-
+function _formatSyncTime(timestamp) {
+    if (!Number.isFinite(timestamp) || timestamp <= 0) return '';
     try {
-        await _withBackupProtection(async () => {
-            const { getBackupManager } = await import('../../platform/backup-manager.js');
-            const backupManager = getBackupManager();
-
-            const { blob: zipBlob, cleanup } = await backupManager.createBackupForUpload({
-                onProgress: ({ percent }) => {
-                    if (backupBtn) {
-                        backupBtn.textContent = `${t('webdavBackingUp') || 'Backing up...'} ${Math.round(percent)}%`;
-                    }
-                }
-            });
-
-            const { WebDAVClient, generateBackupFilename } = await import('../../shared/webdav-client.js');
-            const client = new WebDAVClient(config);
-            await client.ensureDir();
-
-            const filename = generateBackupFilename();
-            let uploadOk;
-            try {
-                uploadOk = await client.putFile(filename, zipBlob);
-            } finally {
-                await cleanup?.();
-            }
-
-            if (uploadOk) {
-                toast(t('webdavBackupSuccess') || 'Backup successful', { type: 'success' });
-                _showVersionsSection(container);
-                await _handleWebDAVRefreshList(container);
-            } else {
-                toast(t('webdavBackupFailed') || 'Backup failed', { type: 'error' });
-            }
-        });
-    } catch (error) {
-        console.error('[DataSettings] WebDAV backup error:', error);
-        if (error?.message === 'backup_too_large') {
-            toast(t('settingsBackupTooLarge'), { type: 'error' });
-        } else {
-            toast(t('webdavBackupFailed') || 'Backup failed', { type: 'error' });
-        }
-    } finally {
-        if (backupBtn) {
-            backupBtn.disabled = false;
-            backupBtn.textContent = t('webdavBackupNow') || 'Backup now';
-        }
-    }
-}
-
-async function _handleWebDAVRefreshList(container, { client: existingClient } = {}) {
-    const listContainer = container.querySelector('#webdavVersionsList');
-
-    if (!listContainer || !container.isConnected) return null;
-
-    const requestSeq = _nextWebDAVListRequestSeq(container);
-    let client = existingClient || null;
-    if (!client) {
-        const config = _getWebDAVConfigFromForm(container);
-        const validation = _validateWebDAVConfig(config);
-        if (!validation.valid) {
-            _renderVersionsMessage(listContainer, t('webdavConfigRequired') || 'Please complete WebDAV configuration and test connection first');
-            return null;
-        }
-
-        await _saveWebDAVConfig(container);
-        if (!_isCurrentWebDAVListRequest(container, requestSeq)) return undefined;
-
-        const { WebDAVClient } = await import('../../shared/webdav-client.js');
-        if (!_isCurrentWebDAVListRequest(container, requestSeq)) return undefined;
-        client = new WebDAVClient(config);
-    }
-
-    _renderVersionsLoading(listContainer);
-
-    try {
-        const files = await client.listFiles();
-        if (!_isCurrentWebDAVListRequest(container, requestSeq)) return undefined;
-
-        if (files.length === 0) {
-            _renderVersionsMessage(listContainer, t('webdavNoVersions') || 'No backup versions');
-            return files;
-        }
-
-        const rendered = await _renderVersionsList(container, files, requestSeq);
-        return rendered ? files : undefined;
-    } catch (error) {
-        if (!_isCurrentWebDAVListRequest(container, requestSeq)) return undefined;
-        console.error('[DataSettings] WebDAV list files error:', error);
-        _renderVersionsMessage(listContainer, t('webdavListFailed') || 'Failed to get list');
-        return null;
-    }
-}
-
-function _renderVersionsLoading(listContainer) {
-    const doc = listContainer.ownerDocument;
-    const loading = doc.createElement('div');
-    loading.className = 'webdav-loading';
-    const spinner = doc.createElement('div');
-    spinner.className = 'webdav-loading-spinner';
-    loading.appendChild(spinner);
-    listContainer.replaceChildren(loading);
-}
-
-function _renderVersionsMessage(listContainer, message) {
-    const empty = listContainer.ownerDocument.createElement('div');
-    empty.className = 'webdav-empty';
-    empty.textContent = message;
-    listContainer.replaceChildren(empty);
-}
-
-function _showVersionsSection(container) {
-    const section = container.querySelector('#webdavVersionsSection');
-    if (section) {
-        section.style.display = '';
+        const date = new Date(timestamp);
+        if (Number.isNaN(date.getTime())) return '';
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    } catch {
+        return '';
     }
 }
 
 function _revealVersionsSection(container) {
     if (!container?.isConnected) return;
-    const section = container.querySelector('#webdavVersionsSection');
+    const section = container.querySelector('#lightSyncVersionsSection');
     if (!section) return;
-    _showVersionsSection(container);
+    section.style.display = '';
     const view = container.ownerDocument?.defaultView;
     const reduceMotion = view?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
     section.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
 }
 
-async function _renderVersionsList(container, files, requestSeq) {
-    const listContainer = container.querySelector('#webdavVersionsList');
+async function _refreshLightSyncUI(container, { forceShowVersions = false } = {}) {
+    if (!container?.isConnected) return;
+    try {
+        const { getLightSyncState } = await import('../../platform/light-sync.js');
+        if (!container.isConnected) return;
+        const state = await getLightSyncState();
 
-    if (!listContainer) return false;
+        const enabledToggle = container.querySelector('#lightSyncEnabled');
+        const deviceNameInput = container.querySelector('#lightSyncDeviceName');
+        const statusEl = container.querySelector('#lightSyncStatus');
+
+        if (enabledToggle) enabledToggle.checked = Boolean(state.enabled);
+        if (deviceNameInput && document.activeElement !== deviceNameInput) {
+            deviceNameInput.value = state.deviceName || '';
+        }
+        if (statusEl) {
+            statusEl.textContent = _buildLightSyncStatusText(state);
+            statusEl.classList.toggle('is-error', Boolean(state.lastError) || state.pendingRemote?.reason === 'conflict');
+        }
+        await _renderLightSyncVersions(container, state, { forceShowVersions });
+    } catch (error) {
+        console.error('[DataSettings] Failed to refresh sync UI:', error);
+    }
+}
+
+function _buildLightSyncStatusText(state) {
+    if (state.lastError) {
+        const errorKey = `webdav_${state.lastError}`;
+        const label = t(errorKey) !== errorKey ? t(errorKey) : state.lastError;
+        return _formatLightSyncTemplate(t('lightSyncStatusError') || 'Sync error: {error}', { error: label });
+    }
+    if (state.pendingRemote) {
+        const key = state.pendingRemote.reason === 'conflict'
+            ? 'lightSyncBannerConflict'
+            : 'lightSyncBannerNewer';
+        return _formatLightSyncTemplate(t(key) || 'Remote update available ({device}, {rev})', {
+            device: state.pendingRemote.deviceName || t('lightSyncUnknownDevice') || 'Another device',
+            rev: `r${state.pendingRemote.revision}`
+        });
+    }
+    const parts = [];
+    if (state.baseRevision > 0) {
+        parts.push(`r${state.baseRevision}`);
+    }
+    const syncedTime = _formatSyncTime(state.lastSyncedAt);
+    if (syncedTime) {
+        parts.push(_formatLightSyncTemplate(t('lightSyncLastSynced') || 'Synced {time}', { time: syncedTime }));
+    }
+    const checkedTime = _formatSyncTime(state.lastCheckedAt);
+    if (checkedTime && !syncedTime) {
+        parts.push(_formatLightSyncTemplate(t('lightSyncLastChecked') || 'Checked {time}', { time: checkedTime }));
+    }
+    if (parts.length > 0) return parts.join(' · ');
+    return state.enabled
+        ? (t('lightSyncStatusReady') || 'Enabled · waiting for first sync')
+        : (t('lightSyncStatusDisabled') || 'Auto-sync disabled');
+}
+
+async function _renderLightSyncVersions(container, state, { forceShowVersions = false } = {}) {
+    const section = container.querySelector('#lightSyncVersionsSection');
+    const list = container.querySelector('#lightSyncVersionsList');
+    if (!section || !list || !container.isConnected) return;
+
+    const entries = [];
+    if (state.remoteHead) {
+        entries.push({ ...state.remoteHead, isLatest: true });
+    }
+    for (const item of state.history || []) {
+        entries.push({ ...item, isLatest: false });
+    }
+
+    if (entries.length === 0) {
+        if (!forceShowVersions) {
+            section.style.display = 'none';
+            list.replaceChildren();
+            return;
+        }
+        const empty = list.ownerDocument.createElement('div');
+        empty.className = 'webdav-empty';
+        empty.textContent = t('webdavNoVersions') || 'No backup versions';
+        list.replaceChildren(empty);
+        section.style.display = '';
+        return;
+    }
 
     const { formatFileSize, formatDateTime } = await import('../../shared/webdav-client.js');
-    if (requestSeq !== undefined && !_isCurrentWebDAVListRequest(container, requestSeq)) return false;
-    const doc = listContainer.ownerDocument;
-    const fragment = doc.createDocumentFragment();
+    if (!container.isConnected) return;
 
-    for (const file of files) {
+    const doc = list.ownerDocument;
+    const fragment = doc.createDocumentFragment();
+    for (const item of entries) {
         const row = doc.createElement('div');
         row.className = 'webdav-version-item';
-        row.dataset.filename = file.filename;
+        row.dataset.filename = item.filename;
 
         const info = doc.createElement('div');
         info.className = 'webdav-version-info';
+
         const name = doc.createElement('span');
         name.className = 'webdav-version-name';
-        name.textContent = file.filename;
+        const badge = doc.createElement('span');
+        badge.className = `light-sync-version-badge${item.isLatest ? ' is-latest' : ''}`;
+        badge.textContent = item.isLatest
+            ? (t('lightSyncLatestBadge') || 'Latest')
+            : (t('lightSyncRollbackBadge') || 'Rollback');
+        const label = doc.createTextNode(` r${item.revision} · ${item.deviceName || t('lightSyncUnknownDevice') || 'Device'}`);
+        name.append(badge, label);
+
         const meta = doc.createElement('span');
         meta.className = 'webdav-version-meta';
-        meta.textContent = `${formatDateTime(file.lastModified)} · ${formatFileSize(file.contentLength)}`;
+        meta.textContent = `${formatDateTime(item.updatedAt)} · ${formatFileSize(item.size || 0)}`;
         info.append(name, meta);
 
         const actions = doc.createElement('div');
         actions.className = 'webdav-version-actions';
-
         const restoreBtn = doc.createElement('button');
         restoreBtn.type = 'button';
         restoreBtn.className = 'mac-button mac-button--small webdav-restore-btn';
-        restoreBtn.dataset.filename = file.filename;
+        restoreBtn.dataset.filename = item.filename;
         restoreBtn.textContent = t('webdavRestore') || 'Restore';
         restoreBtn.addEventListener('click', () => {
-            _handleWebDAVRestore(container, file.filename);
+            void _handleLightSyncRestoreFile(container, item);
         });
+        actions.append(restoreBtn);
 
-        const deleteBtn = doc.createElement('button');
-        deleteBtn.type = 'button';
-        deleteBtn.className = 'mac-button mac-button--small webdav-delete-btn';
-        deleteBtn.dataset.filename = file.filename;
-        deleteBtn.textContent = t('webdavDelete') || 'Delete';
-        deleteBtn.addEventListener('click', () => {
-            _handleWebDAVDelete(container, file.filename);
-        });
-
-        actions.append(restoreBtn, deleteBtn);
         row.append(info, actions);
         fragment.appendChild(row);
     }
 
-    listContainer.replaceChildren(fragment);
-    return true;
+    list.replaceChildren(fragment);
+    section.style.display = '';
 }
 
-async function _handleWebDAVRestore(container, filename) {
+async function _handleLightSyncCheckNow(container) {
     const { toast } = await import('../../shared/toast.js');
+    const config = _getWebDAVConfigFromForm(container);
+    const validation = _validateWebDAVConfig(config);
+    if (!validation.valid) {
+        toast(t(validation.error) || validation.error, { type: 'error' });
+        return;
+    }
+    await _saveWebDAVConfig(container);
+    if (!container.isConnected) return;
 
+    const btn = container.querySelector('#lightSyncCheckNow');
+    if (btn) btn.disabled = true;
+    try {
+        const { checkRemoteSync } = await import('../../platform/light-sync.js');
+        const result = await checkRemoteSync({ force: true, requireEnabled: false });
+        if (!container.isConnected) return;
+        await _refreshLightSyncUI(container, { forceShowVersions: true });
+
+        if (result.status === 'remote_newer' || result.status === 'conflict') {
+            toast(t('lightSyncRemoteDetected') || 'Remote backup found. Click Restore to apply.', { type: 'info' });
+        } else if (result.status === 'up_to_date') {
+            toast(t('lightSyncUpToDate') || 'Already up to date', { type: 'success' });
+        } else if (result.status === 'empty') {
+            toast(t('lightSyncNoRemote') || 'No remote backup yet', { type: 'info' });
+        } else if (result.status === 'error') {
+            toast(t(`webdav_${result.error}`) || t('webdavConnectionFailed') || 'Check failed', { type: 'error' });
+        }
+    } finally {
+        if (btn && container.isConnected) btn.disabled = false;
+    }
+}
+
+async function _handleLightSyncPushNow(container) {
+    const { toast } = await import('../../shared/toast.js');
+    const config = _getWebDAVConfigFromForm(container);
+    const validation = _validateWebDAVConfig(config);
+    if (!validation.valid) {
+        toast(t(validation.error) || validation.error, { type: 'error' });
+        return;
+    }
+    await _saveWebDAVConfig(container);
+    if (!container.isConnected) return;
+
+    const btn = container.querySelector('#lightSyncPushNow');
+    if (btn) btn.disabled = true;
+    try {
+        const { pushLightSync } = await import('../../platform/light-sync.js');
+        let result = await pushLightSync({ requireEnabled: false });
+        if (!container.isConnected) return;
+
+        if (result.status === 'conflict' || result.status === 'remote_newer') {
+            const overwrite = await confirmDialog(
+                t('lightSyncPushOverwriteConfirm') || 'Remote has a newer backup. Overwrite remote with this device? Previous remote version will be saved in rollback snapshots.',
+                { confirmLabel: t('lightSyncOverwriteRemote') || 'Overwrite', confirmVariant: 'danger' }
+            );
+            if (overwrite && container.isConnected) {
+                result = await pushLightSync({ forceOverwrite: true, requireEnabled: false });
+            } else {
+                await _refreshLightSyncUI(container, { forceShowVersions: true });
+                return;
+            }
+        }
+
+        if (!container.isConnected) return;
+        await _refreshLightSyncUI(container, { forceShowVersions: true });
+
+        if (result.status === 'pushed') {
+            toast(t('lightSyncPushSuccess') || 'Backed up to WebDAV', { type: 'success' });
+        } else if (result.status === 'up_to_date') {
+            toast(t('lightSyncUpToDate') || 'Already up to date', { type: 'success' });
+        } else if (result.status === 'error') {
+            toast(t(`webdav_${result.error}`) || t('webdavBackupFailed') || 'Backup failed', { type: 'error' });
+        }
+    } finally {
+        if (btn && container.isConnected) btn.disabled = false;
+    }
+}
+
+async function _handleLightSyncRestoreFile(container, item) {
+    const { toast } = await import('../../shared/toast.js');
+    const confirmKey = item.isLatest ? 'lightSyncRestoreConfirm' : 'lightSyncHistoryRestoreConfirm';
+    const fallback = item.isLatest
+        ? `Restore backup from ${item.deviceName || 'Device'} (r${item.revision})? Local wallpaper images and icon cache will stay untouched.`
+        : `Rollback to r${item.revision} (${item.deviceName || 'Device'})? Local wallpaper images and icon cache will stay untouched.`;
     const confirmed = await confirmDialog(
-        t('webdavRestoreConfirm') || 'Restore will overwrite all current data, continue?',
+        _formatLightSyncTemplate(t(confirmKey) || fallback, {
+            rev: `r${item.revision}`,
+            device: item.deviceName || t('lightSyncUnknownDevice') || 'Device'
+        }),
         { confirmLabel: t('webdavRestore') || 'Restore' }
     );
     if (!confirmed) return;
 
-    const config = _getWebDAVConfigFromForm(container);
-    const validation = _validateWebDAVConfig(config);
-    if (!validation.valid) {
-        toast(t(validation.error) || validation.error, { type: 'error' });
-        return;
-    }
-
-    await _saveWebDAVConfig(container);
-
-    _setVersionButtonsDisabled(container, true);
-
     try {
-        toast(t('webdavRestoring') || 'Restoring...', { type: 'info', duration: 5000 });
-
-        await _withBackupProtection(async () => {
-            const { WebDAVClient } = await import('../../shared/webdav-client.js');
-            const client = new WebDAVClient(config);
-
-            const zipBlob = await client.getFile(filename);
-            if (!zipBlob) {
-                toast(t('webdavRestoreFailed') || 'Restore failed', { type: 'error' });
-                return;
-            }
-
-            const { getBackupManager } = await import('../../platform/backup-manager.js');
-            const backupManager = getBackupManager();
-
-            const result = await backupManager.restoreFromBackup(zipBlob, {
-                onProgress: ({ stage: _stage, percent: _percent }) => {
+        const { restoreLightSync } = await import('../../platform/light-sync.js');
+        const result = await restoreLightSync(item.filename);
+        if (result.success) {
+            toast(t('lightSyncRestoreSuccess') || 'Backup restored, reloading...', { type: 'success' });
+            setTimeout(() => {
+                try {
+                    window.location.reload();
+                } catch {
+                    chrome.runtime.reload();
                 }
-            });
-
-            if (result.success) {
-                toast(t('webdavRestoreSuccess') || 'Restore successful, reloading...', { type: 'success' });
-                backupManager.triggerReload();
-            } else {
-                const errorKey = result.error ? `import_${result.error}` : 'webdavRestoreFailed';
-                toast(t(errorKey) || t('webdavRestoreFailed') || 'Restore failed', { type: 'error' });
-            }
-        });
-    } catch (error) {
-        console.error('[DataSettings] WebDAV restore error:', error);
-        toast(t('webdavRestoreFailed') || 'Restore failed', { type: 'error' });
-    } finally {
-        _setVersionButtonsDisabled(container, false);
-    }
-}
-
-async function _handleWebDAVDelete(container, filename) {
-    const { toast } = await import('../../shared/toast.js');
-
-    const confirmed = await confirmDialog(
-        t('webdavDeleteConfirm') || 'Are you sure you want to delete this backup version?',
-        {
-            confirmLabel: t('webdavDelete') || 'Delete',
-            confirmVariant: 'danger',
-        }
-    );
-    if (!confirmed) return;
-
-    const config = _getWebDAVConfigFromForm(container);
-    const validation = _validateWebDAVConfig(config);
-    if (!validation.valid) {
-        toast(t(validation.error) || validation.error, { type: 'error' });
-        return;
-    }
-
-    await _saveWebDAVConfig(container);
-
-    try {
-        const { WebDAVClient } = await import('../../shared/webdav-client.js');
-        const client = new WebDAVClient(config);
-
-        const ok = await client.deleteFile(filename);
-
-        if (ok) {
-            toast(t('webdavDeleteSuccess') || 'Deleted', { type: 'success' });
-            await _handleWebDAVRefreshList(container);
+            }, 800);
         } else {
-            toast(t('webdavDeleteFailed') || 'Delete failed', { type: 'error' });
+            toast(t('lightSyncRestoreFailed') || 'Failed to restore backup', { type: 'error' });
         }
     } catch (error) {
-        console.error('[DataSettings] WebDAV delete error:', error);
-        toast(t('webdavDeleteFailed') || 'Delete failed', { type: 'error' });
-    }
-}
-
-function _setVersionButtonsDisabled(container, disabled) {
-    const buttons = container.querySelectorAll('.webdav-restore-btn, .webdav-delete-btn');
-    for (const btn of buttons) {
-        btn.disabled = disabled;
+        console.error('[DataSettings] Cloud restore failed:', error);
+        toast(t('lightSyncRestoreFailed') || 'Failed to restore backup', { type: 'error' });
     }
 }
 

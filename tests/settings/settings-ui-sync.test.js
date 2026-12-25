@@ -143,27 +143,39 @@ describe('settings UI Safari sync', () => {
         expect(rows.some((row) => row.id === 'macIconCacheTTL')).toBe(false);
     });
 
-    it('data page should use Safari layout while preserving bookmark import/export as its own section', async () => {
-        const { registerDataContent } = await import('../../scripts/domains/settings/content-data.js');
+    it('splits quicklinks and backup & sync into separate settings tabs', async () => {
+        const { registerQuicklinksContent, registerDataContent } = await import('../../scripts/domains/settings/content-data.js');
         const win = createWindowStub();
-        const container = document.createElement('div');
-
+        registerQuicklinksContent(win);
         registerDataContent(win);
-        const renderer = win.getRenderer('data');
-        expect(typeof renderer).toBe('function');
 
-        await renderer(container, { isCurrent: () => false });
+        const quicklinksRenderer = win.getRenderer('quicklinks');
+        const dataRenderer = win.getRenderer('data');
+        expect(typeof quicklinksRenderer).toBe('function');
+        expect(typeof dataRenderer).toBe('function');
 
-        expect(container.querySelector('.data-page-layout')).toBeTruthy();
-        expect(container.querySelector('.data-settings-section--manager')).toBeTruthy();
-        expect(container.querySelector('.data-settings-section--local')).toBeTruthy();
-        expect(container.querySelector('.data-settings-section--bookmarks')).toBeTruthy();
-        expect(container.querySelector('.data-settings-section--cloud')).toBeTruthy();
-        expect(container.querySelector('#macExportLinks')).toBeTruthy();
-        expect(container.querySelector('#macImportBookmarks')).toBeTruthy();
-        expect(container.querySelectorAll('.mac-button-group--fixed')).toHaveLength(3);
-        expect(container.querySelector('[data-i18n="webdavCredentialsLocalHint"]')).toBeTruthy();
-        expect(container.querySelector('[data-i18n="settingsPrivacySection"]')).toBeNull();
-        expect(container.querySelector('[data-i18n="settingsPrivacyText"]')).toBeNull();
+        const quicklinksContainer = document.createElement('div');
+        await quicklinksRenderer(quicklinksContainer, { isCurrent: () => false });
+        expect(quicklinksContainer.querySelector('.data-settings-section--manager')).toBeTruthy();
+        expect(quicklinksContainer.querySelector('.data-settings-section--bookmarks')).toBeTruthy();
+        expect(quicklinksContainer.querySelector('#macExportLinks')).toBeTruthy();
+        expect(quicklinksContainer.querySelector('#macImportBookmarks')).toBeTruthy();
+        expect(quicklinksContainer.querySelector('.data-settings-section--local')).toBeNull();
+        expect(quicklinksContainer.querySelector('.data-settings-section--cloud')).toBeNull();
+
+        const dataContainer = document.createElement('div');
+        await dataRenderer(dataContainer, { isCurrent: () => false });
+        expect(dataContainer.querySelector('.data-page-layout')).toBeTruthy();
+        expect(dataContainer.querySelector('.data-settings-section--local')).toBeTruthy();
+        expect(dataContainer.querySelector('.data-settings-section--cloud')).toBeTruthy();
+        expect(dataContainer.querySelector('#lightSyncEnabled')).toBeTruthy();
+        expect(dataContainer.querySelector('#lightSyncPushNow')).toBeTruthy();
+        expect(dataContainer.querySelector('#lightSyncCheckNow')).toBeTruthy();
+        expect(dataContainer.querySelector('.data-settings-section--manager')).toBeNull();
+        expect(dataContainer.querySelector('.data-settings-section--bookmarks')).toBeNull();
+        expect(dataContainer.querySelectorAll('.mac-button-group--fixed')).toHaveLength(2);
+        expect(dataContainer.querySelector('[data-i18n="webdavCredentialsLocalHint"]')).toBeTruthy();
+        expect(dataContainer.querySelector('[data-i18n="settingsPrivacySection"]')).toBeNull();
+        expect(dataContainer.querySelector('[data-i18n="settingsPrivacyText"]')).toBeNull();
     });
 });

@@ -3,7 +3,7 @@ import { t, initHtmlI18n } from '../../platform/i18n.js';
 import { registerGeneralContent, registerAboutContent, registerChangelogContent } from './content-core.js';
 import { registerAppearanceContent } from './content-appearance.js';
 import { registerDockContent } from './content-dock.js';
-import { registerDataContent } from './content-data.js';
+import { registerQuicklinksContent, registerDataContent } from './content-data.js';
 import { enhanceSelects, closeSelectMenu } from '../../shared/select-menu.js';
 
 const MENU_ITEMS = [
@@ -40,11 +40,19 @@ const MENU_ITEMS = [
         labelKey: 'macSettingsDock'
     },
     {
+        key: 'quicklinks',
+        icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+        </svg>`,
+        labelKey: 'macSettingsQuicklinks'
+    },
+    {
         key: 'data',
         icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
-            <polyline points="17 8 12 3 7 8"/>
-            <line x1="12" y1="3" x2="12" y2="15"/>
+            <path d="M18 10h-1.26A8 8 0 109 20h9a5 5 0 000-10z"/>
         </svg>`,
         labelKey: 'macSettingsData'
     },
@@ -306,6 +314,7 @@ export function getMacSettingsWindow() {
         registerGeneralContent(_instance);
         registerAppearanceContent(_instance);
         registerDockContent(_instance);
+        registerQuicklinksContent(_instance);
         registerDataContent(_instance);
         registerAboutContent(_instance);
         registerChangelogContent(_instance);

@@ -1,7 +1,17 @@
 import { createBackgroundSettingsDefaults } from './scripts/platform/settings-contract.js';
 import { resolveEffectiveFrequency } from './scripts/domains/backgrounds/refresh-policy.js';
+import {
+    LIGHT_SYNC_ALARM_CHECK,
+    LIGHT_SYNC_ALARM_PUSH,
+    LIGHT_SYNC_STATE_KEY,
+    checkRemoteSync,
+    getLightSyncState,
+    pushLightSync
+} from './scripts/platform/light-sync.js';
 
 const ALARM_NAME = 'refreshBackground';
+const LIGHT_SYNC_CHECK_INTERVAL_MIN = 30;
+const LIGHT_SYNC_PUSH_DEBOUNCE_MIN = 1;
 const FETCH_ICON_MESSAGE = 'fetchIcon';
 const DISCOVER_ICON_MESSAGE = 'discoverIcon';
 const OFFSCREEN_PARSE_PAGE_MESSAGE = 'faviconOffscreenParsePage';
@@ -13,6 +23,7 @@ const MAX_PAGE_BYTES = 512 * 1024;
 const FETCH_TIMEOUT_MS = 3000;
 const MAX_PRIMARY_CANDIDATES = 12;
 let autoRefreshSyncChain = Promise.resolve();
+let lightSyncAlarmChain = Promise.resolve();
 let faviconOffscreenPromise = null;
 
 chrome.runtime.onInstalled.addListener(async (details) => {
@@ -20,6 +31,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
         // Clear old timers, resync
         await chrome.alarms.clear(ALARM_NAME);
         await syncAutoRefresh();
+        await syncLightSyncAlarms();
 
         // Initialize default settings on first install
         if (details.reason === 'install') {
@@ -51,9 +63,28 @@ chrome.runtime.onStartup.addListener(() => {
     syncAutoRefresh().catch(error => {
         console.error('[SW] onStartup error:', error);
     });
+    syncLightSyncAlarms().catch(error => {
+        console.error('[SW] light sync startup error:', error);
+    });
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm.name === LIGHT_SYNC_ALARM_CHECK) {
+        try {
+            await checkRemoteSync({ force: false });
+        } catch (error) {
+            console.error('[SW] Light sync check alarm error:', error);
+        }
+        return;
+    }
+    if (alarm.name === LIGHT_SYNC_ALARM_PUSH) {
+        try {
+            await pushLightSync();
+        } catch (error) {
+            console.error('[SW] Light sync push alarm error:', error);
+        }
+        return;
+    }
     if (alarm.name !== ALARM_NAME) return;
 
     try {
@@ -358,7 +389,24 @@ async function handleDiscoverIcon(pageUrl) {
 }
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== 'sync' || !changes.backgroundSettings) return;
+    if (areaName === 'local' && changes[LIGHT_SYNC_STATE_KEY]) {
+        const oldEnabled = Boolean(changes[LIGHT_SYNC_STATE_KEY].oldValue?.enabled);
+        const newEnabled = Boolean(changes[LIGHT_SYNC_STATE_KEY].newValue?.enabled);
+        if (oldEnabled !== newEnabled) {
+            syncLightSyncAlarms().catch(error => {
+                console.error('[SW] Light sync alarm resync error:', error);
+            });
+        }
+        return;
+    }
+
+    if (areaName !== 'sync') return;
+
+    scheduleLightSyncPush().catch(error => {
+        console.error('[SW] Light sync push schedule error:', error);
+    });
+
+    if (!changes.backgroundSettings) return;
 
     const { oldValue, newValue } = changes.backgroundSettings;
     const newSettings = newValue;
@@ -393,6 +441,38 @@ async function notifyRefreshBackground() {
             throw error;
         }
     }
+}
+
+async function syncLightSyncAlarms() {
+    lightSyncAlarmChain = lightSyncAlarmChain
+        .then(async () => {
+            const state = await getLightSyncState();
+            await chrome.alarms.clear(LIGHT_SYNC_ALARM_CHECK);
+            if (!state.enabled) {
+                await chrome.alarms.clear(LIGHT_SYNC_ALARM_PUSH);
+                return;
+            }
+            await chrome.alarms.create(LIGHT_SYNC_ALARM_CHECK, {
+                periodInMinutes: LIGHT_SYNC_CHECK_INTERVAL_MIN,
+                delayInMinutes: 2
+            });
+        })
+        .catch((error) => {
+            console.error('[SW] syncLightSyncAlarms error:', error);
+        });
+    return lightSyncAlarmChain;
+}
+
+async function scheduleLightSyncPush() {
+    const state = await getLightSyncState();
+    if (!state.enabled) return;
+    // Skip echoing back a remote restore that just completed.
+    if (state.lastAction === 'pulled' && state.lastSyncedAt > 0 && Date.now() - state.lastSyncedAt < 5000) {
+        return;
+    }
+    await chrome.alarms.create(LIGHT_SYNC_ALARM_PUSH, {
+        delayInMinutes: LIGHT_SYNC_PUSH_DEBOUNCE_MIN
+    });
 }
 
 async function syncAutoRefresh() {

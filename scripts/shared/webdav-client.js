@@ -58,7 +58,7 @@ export class WebDAVClient {
         return true;
     }
 
-    async putFile(filename, blob) {
+    async putFile(filename, blob, options = {}) {
         try {
             const url = this._buildUrl(`/${this.remoteDir}/${encodeURIComponent(filename)}`);
             const response = await fetchWithRetry(url, {
@@ -69,9 +69,9 @@ export class WebDAVClient {
                 },
                 body: blob
             }, {
-                timeoutMs: 1800000, // 30 min timeout: supports 2GB backup upload on slow network (~1MB/s)
-                retryCount: 2,
-                retryDelayMs: 1000
+                timeoutMs: options.timeoutMs ?? 1800000, // 30 min default: supports 2GB backup upload on slow network (~1MB/s)
+                retryCount: options.retryCount ?? 2,
+                retryDelayMs: options.retryDelayMs ?? 1000
             });
 
             return response.status === 201 || response.status === 204 || response.status === 200;
@@ -81,28 +81,42 @@ export class WebDAVClient {
         }
     }
 
-    async getFile(filename) {
+    async getFileWithStatus(filename, options = {}) {
         try {
             const url = this._buildUrl(`/${this.remoteDir}/${encodeURIComponent(filename)}`);
             const response = await fetchWithRetry(url, {
                 method: 'GET',
                 headers: this._buildHeaders()
             }, {
-                timeoutMs: 1800000, // 30 min timeout: supports 2GB backup download on slow network (~1MB/s)
-                retryCount: 2,
-                retryDelayMs: 1000
+                timeoutMs: options.timeoutMs ?? 1800000, // 30 min default: supports 2GB backup download on slow network (~1MB/s)
+                retryCount: options.retryCount ?? 2,
+                retryDelayMs: options.retryDelayMs ?? 1000
             });
+
+            if (response.status === 404) {
+                return { ok: false, status: 404, blob: null };
+            }
 
             if (!response.ok) {
                 console.error(`[WebDAVClient] getFile failed: ${response.status}`);
-                return null;
+                return { ok: false, status: response.status, blob: null };
             }
 
-            return await response.blob();
+            return { ok: true, status: response.status, blob: await response.blob() };
         } catch (error) {
             console.error('[WebDAVClient] getFile error:', error);
-            return null;
+            return {
+                ok: false,
+                status: 0,
+                blob: null,
+                error: error?.name === 'AbortError' ? 'timeout' : 'network_error'
+            };
         }
+    }
+
+    async getFile(filename, options = {}) {
+        const result = await this.getFileWithStatus(filename, options);
+        return result.ok ? result.blob : null;
     }
 
     async listFiles() {
@@ -138,15 +152,15 @@ export class WebDAVClient {
         }
     }
 
-    async deleteFile(filename) {
+    async deleteFile(filename, options = {}) {
         try {
             const url = this._buildUrl(`/${this.remoteDir}/${encodeURIComponent(filename)}`);
             const response = await fetchWithTimeout(url, {
                 method: 'DELETE',
                 headers: this._buildHeaders()
-            }, 30000);
+            }, options.timeoutMs ?? 30000);
 
-            return response.status === 204 || response.status === 200;
+            return response.status === 204 || response.status === 200 || response.status === 404;
         } catch (error) {
             console.error('[WebDAVClient] deleteFile error:', error);
             return false;

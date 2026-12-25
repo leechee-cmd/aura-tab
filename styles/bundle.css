@@ -8391,4 +8391,150 @@ body:has(.launchpad-overlay.active.paused) .quicklink-dialog-overlay.active {
     .data-settings-actions--stacked .mac-button-group .mac-button {
         flex: 1 1 0;
     }
+
+    .light-sync-panel__status-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .light-sync-banner {
+        left: var(--space-3);
+        right: var(--space-3);
+        bottom: var(--space-3);
+        transform: none;
+        max-width: none;
+        flex-wrap: wrap;
+    }
+}
+
+/* Unified WebDAV cloud backup & sync panel and prompt banner */
+.light-sync-divider {
+    height: 1px;
+    margin: 16px 0;
+    background: var(--border-subtle, rgba(255, 255, 255, 0.1));
+}
+
+.light-sync-panel__controls {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.light-sync-panel__device {
+    max-width: 280px;
+}
+
+.light-sync-panel__status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.light-sync-panel__status.is-error {
+    color: var(--mac-danger-color, #ef4444);
+}
+
+.light-sync-version-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    margin-right: 4px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.5;
+    background: rgba(148, 163, 184, 0.22);
+    color: var(--text-secondary);
+    vertical-align: middle;
+}
+
+.light-sync-version-badge.is-latest {
+    background: rgba(37, 99, 235, 0.18);
+    color: var(--mac-accent-color, #3b82f6);
+}
+
+.light-sync-banner {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    z-index: 9500;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: min(560px, calc(100vw - 32px));
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: rgba(24, 24, 28, 0.86);
+    color: #f8fafc;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+[data-theme="light"] .light-sync-banner {
+    background: rgba(255, 255, 255, 0.9);
+    color: #0f172a;
+    border-color: rgba(15, 23, 42, 0.12);
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+}
+
+.light-sync-banner.is-conflict {
+    border-color: rgba(245, 158, 11, 0.55);
+}
+
+.light-sync-banner__text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.light-sync-banner__actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.light-sync-banner__btn {
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: transparent;
+    color: inherit;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+[data-theme="light"] .light-sync-banner__btn {
+    border-color: rgba(15, 23, 42, 0.16);
+}
+
+.light-sync-banner__btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+[data-theme="light"] .light-sync-banner__btn:hover {
+    background: rgba(15, 23, 42, 0.06);
+}
+
+.light-sync-banner__btn--primary {
+    border-color: transparent;
+    background: var(--mac-accent-color, #2563eb);
+    color: #fff;
+}
+
+.light-sync-banner__btn--primary:hover {
+    background: var(--mac-accent-hover, #1d4ed8);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .light-sync-banner__btn {
+        transition: none;
+    }
 }

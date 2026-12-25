@@ -119,12 +119,15 @@ export class BackupManager {
                 onProgress?.({ stage: 'restoreStorage', percent: 55 });
                 const syncData = await this._parseRequiredStagingJsonObject(stagingDb, 'storage/sync.json');
                 const localData = await this._parseRequiredStagingJsonObject(stagingDb, 'storage/local.json');
-                const currentWebdavConfig = await this._getCurrentWebdavConfig();
-                if (currentWebdavConfig) {
-                    localData.webdavConfig = currentWebdavConfig;
+                const currentLocalDeviceState = await this._getCurrentLocalDeviceState();
+                if (currentLocalDeviceState.webdavConfig) {
+                    localData.webdavConfig = currentLocalDeviceState.webdavConfig;
+                }
+                if (currentLocalDeviceState.lightSyncState) {
+                    localData.lightSyncState = currentLocalDeviceState.lightSyncState;
                 }
                 await this._smartRestoreStorage('sync', syncData);
-                await this._smartRestoreStorage('local', localData, ['webdavConfig']);
+                await this._smartRestoreStorage('local', localData, ['webdavConfig', 'lightSyncState']);
                 const iconCacheLookup = this._buildIconCacheRestoreLookup(syncData);
                 onProgress?.({ stage: 'restoreStorage', percent: 65 });
                 onProgress?.({ stage: 'restoreIconCache', percent: 65 });
@@ -424,6 +427,7 @@ export class BackupManager {
         ]);
         const filteredLocalData = { ...localData };
         delete filteredLocalData.webdavConfig;
+        delete filteredLocalData.lightSyncState;
         stats.storageSync.keys = Object.keys(syncData).length;
         stats.storageLocal.keys = Object.keys(filteredLocalData).length;
         this._addFileToZip(zipper, 'storage/sync.json', strToU8(JSON.stringify(syncData, null, 2)));
@@ -573,12 +577,18 @@ export class BackupManager {
         }
         return db;
     }
-    async _getCurrentWebdavConfig() {
+    async _getCurrentLocalDeviceState() {
         try {
-            const { webdavConfig = null } = await chrome.storage.local.get({ webdavConfig: null });
-            return webdavConfig || null;
+            const { webdavConfig = null, lightSyncState = null } = await chrome.storage.local.get({
+                webdavConfig: null,
+                lightSyncState: null
+            });
+            return {
+                webdavConfig: webdavConfig || null,
+                lightSyncState: lightSyncState || null
+            };
         } catch {
-            return null;
+            return { webdavConfig: null, lightSyncState: null };
         }
     }
     async _smartRestoreStorage(areaName, newData, preservedKeys = []) {

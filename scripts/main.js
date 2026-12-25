@@ -106,6 +106,8 @@ async function main() {
         void (async () => {
             await initQuickLinks();
             void libraryStore.init().catch(() => {});
+            const { initLightSyncUI } = await import('./platform/light-sync-ui.js');
+            initLightSyncUI();
         })().catch((error) => {
             console.error('[Lychee] quicklinks init failed:', error);
         });
